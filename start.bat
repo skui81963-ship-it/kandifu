@@ -29,7 +29,8 @@ if not errorlevel 1 (
   set "PY=python"
 )
 
-start "学习搭档-后端" /D "%~dp0worker" cmd /k npm run dev
+rem 关掉 wrangler 启动时去 Cloudflare 取网络信息的步骤，国内网络下它会超时，导致网页显示「线断了」。
+start "学习搭档-后端" /D "%~dp0worker" cmd /k "set CLOUDFLARE_CF_FETCH_ENABLED=false&& npm run dev"
 start "学习搭档-网页" /D "%~dp0" cmd /k %PY% -m http.server 5500
 timeout /t 3 /nobreak >nul
 start "" "http://127.0.0.1:5500"

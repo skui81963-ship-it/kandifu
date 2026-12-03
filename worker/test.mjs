@@ -188,6 +188,43 @@ await check("上游如果把钥匙吐回来，也不能出现在错误里", asyn
   }
 });
 
+await check("查资料前先说的一句开场白会被丢掉，只留最后的正式回答", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => {
+    const frames = [
+      { type: "response.output_item.added", item: { type: "message" } },
+      { type: "response.output_text.delta", delta: "我先核对一下。" },
+      { type: "response.output_item.added", item: { type: "web_search_call" } },
+      { type: "response.output_item.added", item: { type: "message" } },
+      { type: "response.output_text.delta", delta: "正式" },
+      { type: "response.output_text.delta", delta: "回答" },
+      { type: "response.completed", response: {} },
+    ];
+    const sse = frames.map((frame) => "data: " + JSON.stringify(frame) + "\n").join("\n");
+    return new Response(sse, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+  };
+  try {
+    const response = await worker.fetch(
+      request("/api/chat", {
+        method: "POST",
+        origin: "http://localhost:5500",
+        body: { messages: [{ role: "user", content: "你好" }] },
+      }),
+      { XAI_API_KEY: "sk-test-secret" },
+    );
+    const events = await readEvents(response);
+    // 和网页的做法一样：遇到 reset 就清空，再接着累加。
+    let shown = "";
+    for (const event of events) {
+      if (event.type === "reset") shown = "";
+      if (event.type === "delta") shown += event.text;
+    }
+    assert.equal(shown, "正式回答");
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 if (failed) {
   console.error("\n" + failed + " 项没过");
   process.exit(1);

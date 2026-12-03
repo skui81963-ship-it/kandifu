@@ -18,6 +18,8 @@ cleanup() {
 }
 trap cleanup INT TERM EXIT
 
+# 不让 wrangler 启动时去 Cloudflare 取网络信息，网络不好时它会超时。
+export CLOUDFLARE_CF_FETCH_ENABLED=false
 (cd worker && npm run dev) &
 WORKER_PID=$!
 python3 -m http.server 5500 &

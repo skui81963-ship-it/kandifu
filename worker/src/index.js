@@ -204,7 +204,7 @@ function extractCitations(response) {
   return urls;
 }
 
-async function handleFrame(frame, send, setCitations) {
+async function handleFrame(frame, send, setCitations, flow) {
   const data = frame
     .split("\n")
     .filter((line) => line.startsWith("data:"))
@@ -219,12 +219,22 @@ async function handleFrame(frame, send, setCitations) {
   }
   // 只把说出口的字送回去。思考过程不展示。
   if (event.type === "response.output_text.delta" && event.delta) {
+    flow.sentText = true;
     send({ type: "delta", text: String(event.delta) });
     return;
   }
+  // 模型有时会在查资料前先说一句「我先核对一下」，查完再正式回答。
+  // 这两段不能粘在一起，所以每当出现新的工具调用或新的一条消息，
+  // 就让网页丢掉前面已经收到的字，只留最后一条消息。
   if (event.type === "response.output_item.added") {
     const kind = String((event.item && event.item.type) || "");
-    if (kind.includes("search")) send({ type: "status", text: "正在查资料…" });
+    const isSearch = kind.includes("search");
+    const isMessage = kind === "message";
+    if (isSearch) send({ type: "status", text: "正在查资料…" });
+    if ((isSearch || isMessage) && flow.sentText) {
+      send({ type: "reset" });
+      flow.sentText = false;
+    }
     return;
   }
   if (event.type === "response.completed") {
@@ -245,6 +255,7 @@ async function relayUpstream(upstream, send) {
   const setCitations = (next) => {
     citations = next;
   };
+  const flow = { sentText: false };
   while (true) {
     const { value, done } = await reader.read();
     if (done) break;
@@ -252,10 +263,10 @@ async function relayUpstream(upstream, send) {
     const frames = buffer.split("\n\n");
     buffer = frames.pop() || "";
     for (const frame of frames) {
-      await handleFrame(frame, send, setCitations);
+      await handleFrame(frame, send, setCitations, flow);
     }
   }
-  if (buffer.trim()) await handleFrame(buffer, send, setCitations);
+  if (buffer.trim()) await handleFrame(buffer, send, setCitations, flow);
   send({ type: "done", citations });
 }
 
