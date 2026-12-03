@@ -4,3 +4,7 @@
 #
 # XAI_API_KEY=在这里粘贴你的钥匙
 # ACCESS_CODE=想要一道口令才能聊天时再写（本地一般不需要，上线一定要设）
+#
+# 语音（/api/tts）。音色 id 和钥匙一样，不要提交。
+# FISH_API_KEY=
+# FISH_VOICE_ID=
