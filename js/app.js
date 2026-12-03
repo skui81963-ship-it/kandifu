@@ -9,6 +9,7 @@ let editing = null;
 let pendingAvatar = null;
 let studyTab = "plan";
 let currentPage = "chat";
+let currentRecords = "memory";
 let toastTimer = 0;
 
 function todayStr(date = new Date()) {
@@ -138,27 +139,83 @@ function isDesktop() {
 }
 
 // 手机：四个页面轮流显示，一次只显示一个。
-// 电脑：聊天一直在，设置是浮在上面的一块面板，学习和记忆页不显示（计划在右上角）。
+// 电脑：聊天一直在；设置、记忆和笔记是浮在上面的玻璃面板；学习计划在右上角。
+function restoreRecordNodes() {
+  const memoryPage = document.getElementById("page-memory");
+  const notesPanel = document.getElementById("panel-notes");
+  const memoryForm = document.getElementById("memory-form");
+  const memoryList = document.getElementById("memory-list");
+  const noteForm = document.getElementById("note-form");
+  const noteList = document.getElementById("note-list");
+  if (memoryForm.parentElement !== memoryPage) memoryPage.append(memoryForm, memoryList);
+  if (noteForm.parentElement !== notesPanel) notesPanel.append(noteForm, noteList);
+}
+
+function fillRecordsPanel(tab) {
+  currentRecords = tab === "notes" ? "notes" : "memory";
+  const body = document.getElementById("records-body");
+  const heading = document.getElementById("records-heading");
+  const sub = document.getElementById("records-sub");
+  if (currentRecords === "notes") {
+    heading.textContent = "笔记";
+    sub.textContent = "讲解时会自动整理，也可以自己写一条。可以改，也可以删。";
+    restoreRecordNodes();
+    body.append(document.getElementById("note-form"), document.getElementById("note-list"));
+    renderNotes();
+  } else {
+    heading.textContent = "记忆";
+    sub.textContent = "这些是聊天里记下的事。记错了可以改，也可以删。";
+    restoreRecordNodes();
+    body.append(document.getElementById("memory-form"), document.getElementById("memory-list"));
+    renderMemory();
+  }
+  document.querySelectorAll("#records-tabs button").forEach((button) => {
+    button.classList.toggle("active", button.dataset.records === currentRecords);
+  });
+}
+
+function showRecords(tab) {
+  if (!isDesktop()) {
+    restoreRecordNodes();
+    if (tab === "notes") {
+      showPage("study");
+      showStudy("notes");
+    } else {
+      showPage("memory");
+    }
+    return;
+  }
+  fillRecordsPanel(tab);
+  showPage("records");
+}
+
 function showPage(name) {
-  const pages = ["chat", "study", "memory", "settings"];
+  const pages = ["chat", "study", "memory", "settings", "records"];
   if (!pages.includes(name)) name = "chat";
   const desktop = isDesktop();
   if (desktop && (name === "study" || name === "memory")) name = "chat";
+  if (!desktop && name === "records") name = currentRecords === "notes" ? "study" : "memory";
   currentPage = name;
+  if (name !== "records") restoreRecordNodes();
   for (const page of pages) {
     const visible = desktop ? page === "chat" || page === name : page === name;
     document.getElementById("page-" + page).hidden = !visible;
   }
   document.querySelectorAll("#nav button").forEach((button) => {
-    button.classList.toggle("active", button.dataset.page === name);
+    const current = name === "records" ? "memory" : name;
+    button.classList.toggle("active", button.dataset.page === current);
   });
   const gear = document.getElementById("gear");
   gear.setAttribute("aria-expanded", String(name === "settings"));
   gear.setAttribute("aria-label", name === "settings" ? "收起设置" : "打开设置");
+  const journal = document.getElementById("journal");
+  journal.setAttribute("aria-expanded", String(name === "records"));
+  journal.setAttribute("aria-label", name === "records" ? "收起记忆和笔记" : "打开记忆和笔记");
   const hash = name === "chat" ? "" : "#" + name;
   if (location.hash !== hash) history.replaceState(null, "", location.pathname + location.search + hash);
   if (name === "chat" || desktop) scrollMessages(true);
   if (name === "settings") fillSettings();
+  if (name === "study" && !desktop && currentRecords === "notes") showStudy("notes");
 }
 
 function scrollMessages(force) {
@@ -628,7 +685,7 @@ function renderMemory() {
 
 function showStudy(tab) {
   studyTab = tab;
-  document.querySelectorAll(".seg button").forEach((button) => {
+  document.querySelectorAll("#page-study .seg button").forEach((button) => {
     button.classList.toggle("active", button.dataset.study === tab);
   });
   document.getElementById("panel-plan").hidden = tab !== "plan";
@@ -859,12 +916,55 @@ function bind() {
     editing = null;
     showPage(currentPage === "settings" ? "chat" : "settings");
   });
+  document.getElementById("journal").addEventListener("click", () => {
+    editing = null;
+    if (isDesktop() && currentPage === "records") showPage("chat");
+    else showRecords(currentRecords);
+  });
+  document.getElementById("open-memory").addEventListener("click", () => {
+    editing = null;
+    showRecords("memory");
+  });
+  document.getElementById("open-notes").addEventListener("click", () => {
+    editing = null;
+    showRecords("notes");
+  });
+  document.getElementById("records-tabs").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-records]");
+    if (!button) return;
+    editing = null;
+    showRecords(button.dataset.records);
+  });
   document.getElementById("settings-close").addEventListener("click", () => showPage("chat"));
+  document.getElementById("records-close").addEventListener("click", () => showPage("chat"));
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && isDesktop() && currentPage === "settings") showPage("chat");
+    if (event.key === "Escape" && isDesktop() && (currentPage === "settings" || currentPage === "records")) {
+      showPage("chat");
+    }
   });
   // 拖动窗口宽度跨过 900px 时，重新摆一次页面。
-  desktopQuery.addEventListener("change", () => showPage(currentPage));
+  desktopQuery.addEventListener("change", () => {
+    if (!isDesktop() && currentPage === "records") {
+      const tab = currentRecords;
+      restoreRecordNodes();
+      if (tab === "notes") {
+        showPage("study");
+        showStudy("notes");
+      } else {
+        showPage("memory");
+      }
+      return;
+    }
+    if (isDesktop() && currentPage === "memory") {
+      showRecords("memory");
+      return;
+    }
+    if (isDesktop() && currentPage === "study" && studyTab === "notes") {
+      showRecords("notes");
+      return;
+    }
+    showPage(currentPage);
+  });
 
   document.getElementById("checkin-form").addEventListener("submit", (event) => {
     event.preventDefault();

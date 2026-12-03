@@ -41,6 +41,7 @@
           <p id="buddy-sub">还没有角色卡，现在是中立的学习搭档</p>
         </div>
         <p id="status" class="status" aria-live="polite">准备好了</p>
+        <button id="journal" class="gear journal-btn" type="button" aria-label="打开记忆和笔记" aria-expanded="false" aria-controls="page-records" title="记忆与笔记">记</button>
         <button id="gear" class="gear" type="button" aria-label="打开设置" aria-expanded="false" aria-controls="page-settings" title="设置">⚙</button>
       </header>
 
@@ -173,6 +174,15 @@
             <p>角色卡、地址和备份都在这台浏览器里。钥匙不在这儿。</p>
           </div>
           <div class="scroll inset">
+            <div class="stack settings-block desktop-records-entry">
+              <h3>记忆与笔记</h3>
+              <p class="hint">电脑上可以在这里查看、修改和删除。数据和手机是同一份。</p>
+              <div class="row">
+                <button class="btn" type="button" id="open-memory">记忆</button>
+                <button class="btn ghost" type="button" id="open-notes">笔记</button>
+              </div>
+            </div>
+
             <form id="card-form" class="stack">
               <h3>角色卡</h3>
               <p class="hint">不导入卡片时，搭档是中立的。卡片只保存在这台浏览器，不会写进公开仓库。</p>
@@ -241,6 +251,19 @@
               <button class="btn danger" type="button" id="clear-data">清空聊天和学习记录</button>
             </div>
           </div>
+        </section>
+
+        <section id="page-records" class="page" hidden>
+          <div class="page-intro">
+            <button id="records-close" class="close-btn" type="button" aria-label="收起记忆和笔记">×</button>
+            <h2 id="records-heading">记忆</h2>
+            <p id="records-sub">这些是聊天里记下的事。记错了可以改，也可以删。</p>
+            <div id="records-tabs" class="seg records-seg" role="tablist">
+              <button type="button" class="active" data-records="memory">记忆</button>
+              <button type="button" data-records="notes">笔记</button>
+            </div>
+          </div>
+          <div id="records-body" class="scroll inset"></div>
         </section>
       </main>
 

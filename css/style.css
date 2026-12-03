@@ -86,6 +86,8 @@ button { cursor: pointer; }
 .cg-stage,
 .plan-widget,
 .gear,
+.journal-btn,
+.desktop-records-entry,
 .close-btn { display: none; }
 
 .app-header {
@@ -320,6 +322,9 @@ nav button.active {
 
 .stack { display: flex; flex-direction: column; gap: 10px; }
 
+/* 比 .stack 更具体，避免手机上把电脑专用入口露出来。 */
+.stack.desktop-records-entry { display: none; }
+
 .stack label { display: flex; flex-direction: column; gap: 6px; font-size: 0.92rem; }
 
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -531,7 +536,7 @@ code {
     top: 20px;
     left: 24px;
     z-index: 5;
-    grid-template-columns: 1fr auto auto;
+    grid-template-columns: 1fr auto auto auto;
     gap: 12px;
     padding: 10px 12px 10px 18px;
     border-radius: 999px;
@@ -566,6 +571,12 @@ code {
   }
   .gear:hover,
   .gear[aria-expanded="true"] { background: rgba(255, 255, 255, 0.85); }
+  .journal-btn {
+    display: inline-flex;
+    font-family: var(--serif);
+    font-size: 0.95rem;
+    font-weight: 600;
+  }
 
   /* 右下角：玻璃聊天框。 */
   main {
@@ -708,6 +719,33 @@ code {
   }
   #page-settings .page-intro { position: relative; padding: 14px 52px 4px 20px; }
   #page-settings .inset { padding: 12px 20px 20px; }
+  .stack.desktop-records-entry { display: flex; }
+
+  /* 记忆与笔记：和设置一样，从左边滑出一块玻璃面板，复用手机版的表单和列表。 */
+  #page-records {
+    position: fixed;
+    z-index: 20;
+    top: 84px;
+    left: 24px;
+    bottom: 24px;
+    width: min(480px, 40vw);
+    min-width: 380px;
+    border-radius: 24px;
+    overflow: hidden;
+    background: var(--glass-strong);
+    border: 1px solid var(--glass-line);
+    box-shadow: var(--glass-shadow);
+    -webkit-backdrop-filter: blur(26px) saturate(1.4);
+    backdrop-filter: blur(26px) saturate(1.4);
+  }
+  #page-records[hidden] { display: none; }
+  #page-records .page-intro { position: relative; padding: 14px 52px 8px 20px; }
+  #page-records .records-seg { margin: 12px 0 0; }
+  #page-records .inset { padding: 12px 20px 20px; }
+  #page-records #memory-form { padding: 0 0 12px; }
+  #page-records .scroll.list,
+  #page-records #memory-list,
+  #page-records #note-list { overflow: visible; flex: none; padding: 0; }
   .close-btn {
     display: block;
     position: absolute;
