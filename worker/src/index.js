@@ -3,6 +3,7 @@
 // 没有钥匙时自动走演示模式，方便在自己电脑上看界面。
 
 import { buildSystemPrompt, normalizeCard } from "../persona.js";
+import { handleTts, ttsConfigured } from "../tts.js";
 
 // 允许哪些网页来调用后端：由 wrangler.toml 里的 ALLOWED_ORIGINS 决定（逗号隔开）。
 // 没写这个变量时，只允许自己电脑上的 5500 端口。
@@ -383,6 +384,8 @@ export default {
           model: env.XAI_MODEL || "grok-4.7",
           // 告诉网页：这个后端要不要口令。只说「要不要」，不说口令是什么。
           locked: Boolean(env.ACCESS_CODE),
+          // 语音钥匙和音色配好了没有。只说「有没有」，不说是什么。
+          tts: ttsConfigured(env),
         },
         200,
         origin,
@@ -401,6 +404,9 @@ export default {
     }
     if (request.method === "POST" && url.pathname === "/api/chat") {
       return handleChat(request, env, origin);
+    }
+    if (request.method === "POST" && url.pathname === "/api/tts") {
+      return handleTts(request, env, origin, { json, corsHeaders });
     }
     return json({ error: "没有这个地址。" }, 404, origin);
   },
