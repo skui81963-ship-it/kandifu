@@ -8,6 +8,11 @@
 #   npx wrangler secret put FISH_VOICE_ID
 # 用火山的豆包声音复刻时，改 TTS_PROVIDER 为 "volc"，并设置 VOLC_API_KEY、VOLC_SPEAKER_ID。
 
+# 健身记录（worker/fitness.js）：需要 D1 绑定 DB，并把 Apple Watch 数据的上传令牌放进 Secret：
+#   npx wrangler secret put HEALTH_TOKEN
+# 建表：npx wrangler d1 migrations apply <库名> --remote（worker/migrations/0002_fitness.sql）
+# 可选 var：FITNESS_TZ，默认 "Asia/Shanghai"，决定「今天」按哪个时区算。
+
 # 后端名字。部署后网址是 https://kandifu-worker.你的子域名.workers.dev
 name = "kandifu-worker"
 main = "src/index.js"

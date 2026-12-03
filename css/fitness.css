@@ -1,0 +1,165 @@
+/* 健身记录面板。只用 .fit- 开头的类名，不改页面别的地方。 */
+
+/* 入口按钮，始终悬浮。手机（<900px）：右侧、在输入框上方。电脑：左下角。手机版改版后可以改位置，或在别处放 data-open-fitness 元素代替。 */
+.fit-open-btn {
+  position: fixed;
+  right: 12px;
+  bottom: calc(140px + env(safe-area-inset-bottom));
+  z-index: 40;
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  background: rgba(255, 252, 247, 0.85);
+  box-shadow: 0 4px 14px rgba(60, 40, 20, 0.2);
+  color: #8c6239;
+  font-family: var(--serif, serif);
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+@media (min-width: 900px) {
+  .fit-open-btn {
+    right: auto;
+    left: 18px;
+    bottom: 18px;
+    width: 40px;
+    height: 40px;
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    background: rgba(255, 252, 247, 0.55);
+  }
+  .fit-open-btn:hover { background: rgba(255, 255, 255, 0.85); }
+}
+
+.fit-float {
+  position: fixed;
+  right: 12px;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  z-index: 40;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid rgba(176, 144, 96, 0.4);
+  background: rgba(255, 252, 247, 0.9);
+  color: #8c6239;
+  font: inherit;
+  cursor: pointer;
+}
+
+.fit-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(12px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom));
+  background: rgba(40, 30, 20, 0.35);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+.fit-overlay[hidden] { display: none; }
+
+.fit-card {
+  width: min(560px, 100%);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  border-radius: 18px;
+  color: var(--ink, #3a332b);
+  background: rgba(255, 252, 247, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  box-shadow: 0 12px 40px rgba(60, 40, 20, 0.28);
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  backdrop-filter: blur(18px) saturate(1.3);
+}
+
+.fit-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px 6px;
+}
+.fit-top h2 { margin: 0; font-size: 1.15rem; }
+.fit-close, .fit-del {
+  border: 0;
+  background: transparent;
+  color: var(--muted, #6f655b);
+  font-size: 1.5rem;
+  line-height: 1;
+  min-width: 40px;
+  min-height: 40px;
+  cursor: pointer;
+}
+.fit-del { font-size: 1.1rem; min-width: 32px; min-height: 32px; opacity: 0.6; }
+
+.fit-body { padding: 0 18px 18px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.fit-h { margin: 16px 0 8px; font-size: 0.95rem; color: var(--gold-deep, #8c6239); }
+.fit-sync { margin: 4px 0 0; font-size: 0.85rem; color: var(--muted, #6f655b); }
+.fit-sync.stale { color: var(--danger, #8d4b43); }
+.fit-empty, .fit-cap { color: var(--muted, #6f655b); font-size: 0.85rem; margin: 6px 0; }
+
+.fit-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; }
+.fit-stat {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 4px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.55);
+  border: 1px solid rgba(176, 144, 96, 0.25);
+}
+.fit-stat.empty { opacity: 0.55; }
+.fit-k { flex-basis: 100%; font-size: 0.75rem; color: var(--muted, #6f655b); }
+.fit-v { font-size: 1.25rem; }
+.fit-u { font-size: 0.75rem; color: var(--muted, #6f655b); }
+
+.fit-range { display: flex; gap: 8px; margin: 14px 0 8px; }
+.fit-range button {
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 18px;
+  border: 1px solid rgba(176, 144, 96, 0.4);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.fit-range button.on { background: var(--gold, #b08968); color: #fff; border-color: var(--gold, #b08968); }
+
+.fit-chart { display: flex; align-items: flex-end; gap: 3px; height: 110px; padding-bottom: 18px; }
+.fit-bar { position: relative; flex: 1; height: 100%; display: flex; align-items: flex-end; }
+.fit-bar i { display: block; width: 100%; border-radius: 4px 4px 0 0; background: linear-gradient(180deg, #c9a273, #b08968); min-height: 0; }
+.fit-bar span { position: absolute; left: 0; right: 0; bottom: -18px; text-align: center; font-size: 0.7rem; color: var(--muted, #6f655b); }
+
+.fit-day { padding: 8px 0; border-top: 1px solid rgba(176, 144, 96, 0.25); }
+.fit-date { font-size: 0.85rem; font-weight: 600; }
+.fit-line { font-size: 0.85rem; color: var(--muted, #6f655b); }
+.fit-workout { display: flex; align-items: center; gap: 8px; font-size: 0.9rem; padding: 2px 0; }
+.fit-workout > span:first-child { font-weight: 600; white-space: nowrap; }
+.fit-workout > span:nth-child(2) { flex: 1; color: var(--muted, #6f655b); font-size: 0.85rem; }
+.fit-workout em { margin-left: 6px; font-style: normal; font-size: 0.7rem; padding: 1px 6px; border-radius: 8px; background: rgba(176, 144, 96, 0.2); }
+
+.fit-form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.fit-form input, .fit-form button {
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(176, 144, 96, 0.4);
+  background: rgba(255, 255, 255, 0.7);
+  font: inherit;
+  font-size: 16px; /* 小于 16px 时 iPhone 会在聚焦时自动放大页面 */
+  color: inherit;
+  min-width: 0;
+}
+.fit-form button { grid-column: 1 / -1; background: var(--gold, #b08968); color: #fff; border-color: var(--gold, #b08968); cursor: pointer; }
+
+html.fit-open, html.fit-open body { overflow: hidden; }

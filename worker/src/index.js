@@ -4,6 +4,7 @@
 
 import { buildSystemPrompt, normalizeCard } from "../persona.js";
 import { handleTts, ttsConfigured } from "../tts.js";
+import { handleFitness, healthTokenBypass, fitnessPromptBlock } from "../fitness.js";
 
 // 允许哪些网页来调用后端：由 wrangler.toml 里的 ALLOWED_ORIGINS 决定（逗号隔开）。
 // 没写这个变量时，只允许自己电脑上的 5500 端口。
@@ -27,8 +28,8 @@ function isAllowedOrigin(origin) {
 function corsHeaders(origin) {
   const headers = {
     Vary: "Origin",
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, X-Access-Code",
+    "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, X-Access-Code, X-Health-Token",
     "Access-Control-Max-Age": "86400",
   };
   if (origin && isAllowedOrigin(origin)) {
@@ -353,6 +354,8 @@ async function handleChat(request, env, origin) {
   const context = normalizeContext(payload.context);
   // 角色卡里的头像不会进提示词。normalizeCard 会丢掉图片。
   context.card = normalizeCard(payload.card || context.card);
+  // 健身记录：聊到运动时，把最近 7 天的摘要放进提示。永远由后端生成，不信网页传来的。
+  context.fitnessBlock = await fitnessPromptBlock(env, messages);
   // 请求里 mock: true，或者服务器上根本没有钥匙，都走演示回复。
   const useMock = payload.mock === true || !env.XAI_API_KEY;
   if (useMock) {
@@ -392,7 +395,9 @@ export default {
       );
     }
     // 健康检查之外的接口，设置了口令就必须带对。
-    if (env.ACCESS_CODE && url.pathname.startsWith("/api/")) {
+    // 健身记录：快捷指令上传带了对的 HEALTH_TOKEN 时放行（细节在 worker/fitness.js）。
+    const healthPass = await healthTokenBypass(request, env, url);
+    if (env.ACCESS_CODE && url.pathname.startsWith("/api/") && !healthPass) {
       const given = request.headers.get("X-Access-Code") || "";
       if (!(await codeMatches(given, env.ACCESS_CODE))) {
         return json(
@@ -408,6 +413,8 @@ export default {
     if (request.method === "POST" && url.pathname === "/api/tts") {
       return handleTts(request, env, origin, { json, corsHeaders });
     }
+    const fitness = await handleFitness(request, env, url, origin, json);
+    if (fitness) return fitness;
     return json({ error: "没有这个地址。" }, 404, origin);
   },
 };
