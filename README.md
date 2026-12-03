@@ -31,6 +31,9 @@
 | `examples/example.card.json` | 一张虚构的示例卡，可以导入试试 |
 | `worker/persona.js` | 固定的安全底线，以及怎样把角色卡拼成提示 |
 | `worker/src/index.js` | 转发到 xAI；没有钥匙时走演示回复 |
+| `js/fitness.js`、`css/fitness.css` | 「练」按钮和健身记录面板（每天数据、运动列表、补记）；聊天里的 `[[workout:…]]` 标记也在这里处理 |
+| `worker/fitness.js` | `/api/health-data`（快捷指令上传）和 `/api/fitness*`（网页读写）、聊天时的运动摘要。数据存在 D1 |
+| `docs/fitness-shortcut-guide.md` | 一步步教你在 iPhone 上做把 Apple Watch 数据寄过来的快捷指令 |
 | `worker/tts.js` | `/api/tts` 语音合成（Fish，火山备选）。钥匙 `FISH_API_KEY` 和音色 `FISH_VOICE_ID` 只放 Secret |
 | `worker/wrangler.toml` | 模型名、允许哪些网页调用（`ALLOWED_ORIGINS`） |
 | `manifest.webmanifest` | 手机「添加到主屏幕」时用的名字和样式 |
@@ -222,6 +225,16 @@ npx wrangler secret put ACCESS_CODE   # 粘贴你编的口令
 | 改了 `wrangler.toml` 或后端代码后更新 | `npx wrangler deploy` |
 
 CORS 只限制「哪些网页能从浏览器调用」，拦不住别人直接请求。真正挡住陌生人的是访问口令，所以口令不要太短，也不要发到公开的地方。本地开发（`.dev.vars` 里没写 `ACCESS_CODE`）不需要口令。
+
+## 健身记录（Apple Watch 数据）
+
+网页读不了 iPhone 的「健康」，所以由 iPhone 的**快捷指令**每天把数字寄给后端：`POST /api/health-data`，头部带 `X-Health-Token`（Secret `HEALTH_TOKEN`），正文是 JSON，比如 `{"date":"2026-12-03","steps":"8532","active_energy":"410","exercise_minutes":"35","resting_hr":"58","avg_hr":"71","sleep_hours":"7.2","weight_kg":"65","workouts":"跑步|32|310"}`。搭建教程见 `docs/fitness-shortcut-guide.md`。
+
+- `HEALTH_TOKEN` 只能往 `/api/health-data` 写数据，不能聊天、不能读任何东西；也可以不设它，直接用访问口令。
+- 数据存在 D1（`fitness_daily`、`fitness_workouts`），建表见 `worker/migrations/0002_fitness.sql`。需要先有 D1 绑定 `DB`（见 `wrangler.toml` 里的 `[[d1_databases]]`）。没有 D1 时这些接口返回 503，聊天不受影响。
+- 她聊到运动、睡眠时，后端把最近 7 天的摘要放进提示；你告诉她「我刚做了 20 分钟俯卧撑」，她会在回复末尾写一行标记，网页替你记下。
+- 测试：`cd worker && node test-fitness.mjs`（不联网，用 Node 自带的 SQLite 假装 D1）。
+- 部署：`npx wrangler secret put HEALTH_TOKEN`，再 `npx wrangler d1 migrations apply kandifu-db --remote`，最后 `npx wrangler deploy`。数据里没有姓名和人设，只有数字和运动名。
 
 ## 常见问题
 

@@ -82,7 +82,8 @@ function formatInline(escaped) {
 function stripTags(raw) {
   const memories = [];
   const notes = [];
-  const text = String(raw || "")
+  // 运动标记 [[workout:…]] 由 js/fitness.js 处理，这里只负责把它从气泡里藏起来。
+  const text = String(window.KandifuFitness ? window.KandifuFitness.strip(raw) : raw || "")
     .replace(/\[\[(memory|note):([\s\S]*?)\]\]/g, (_, kind, body) => {
       const value = body.trim();
       if (!value) return "";
@@ -523,6 +524,7 @@ async function sendUserText(text, intent) {
       },
     });
     const parsed = stripTags(raw);
+    if (window.KandifuFitness) window.KandifuFitness.logMarkers(raw);
     const message = state.messages.find((item) => item.id === replyId);
     message.pending = false;
     message.content = parsed.text || "……我好像没说出来。再说一次？";
