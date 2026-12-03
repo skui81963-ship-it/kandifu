@@ -12,10 +12,8 @@
     // 本地演示：先在 worker 目录运行 npm run dev，再用这个地址。
     localWorkerUrl: "http://127.0.0.1:8787",
 
-    // 上线以后的后端地址。部署完 Worker，把 <子域名> 换成你自己的，
-    // 例如 https://kandifu-worker.zhangsan.workers.dev
-    // 还带着尖括号时，网页会提示「还没有后端地址」，不会乱连。
-    productionWorkerUrl: "https://kandifu-worker.<子域名>.workers.dev",
+    // 上线以后的后端地址（Cloudflare Worker）。
+    productionWorkerUrl: "https://kandifu-worker.kandifu.workers.dev",
 
     workerUrl: "",
   };
