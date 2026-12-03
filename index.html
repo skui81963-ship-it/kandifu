@@ -2,7 +2,7 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#f3efe6" />
     <!-- 手机「添加到主屏幕」以后，像一个 App 一样全屏打开（没有地址栏）。 -->
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -31,15 +31,15 @@
       js/ 里的文件是行为
       图片和脚本都用相对路径，这样放到 GitHub Pages 的子目录里也能找到。
     -->
-    <div class="app">
+    <div class="app" data-page="chat">
       <!--
-        电脑版的立绘（视觉小说那种站在你面前的大图）。手机版不显示这一块。
+        立绘。电脑版是铺满窗口的大图；手机版是聊天页上半屏的一张图（只在聊天页显示）。
         换图只走 js/app.js 里的 setCg(url)。第二版做「情绪换立绘」时，
         只要在情绪变化时调用 setCg(某张图的地址) 就行，不用改这里。
       -->
       <div id="cg-stage" class="cg-stage" aria-hidden="true">
-        <img id="cg-bg" class="cg-bg" src="assets/placeholder.svg" alt="" />
-        <img id="cg" class="cg" src="assets/placeholder.svg" alt="" />
+        <img id="cg-bg" class="cg-bg is-ph" src="assets/placeholder.svg" alt="" />
+        <img id="cg" class="cg is-ph" src="assets/placeholder.svg" alt="" />
       </div>
 
       <header class="app-header">
@@ -49,12 +49,14 @@
           <p id="buddy-sub">还没有角色卡，现在是中立的学习搭档</p>
         </div>
         <p id="status" class="status" aria-live="polite">准备好了</p>
+        <button id="plan-mobile" class="plan-fab" type="button" aria-label="打开计划表" aria-expanded="false" aria-controls="plan-widget" title="计划表">计</button>
         <button id="journal" class="gear journal-btn" type="button" aria-label="打开记忆和笔记" aria-expanded="false" aria-controls="page-records" title="记忆与笔记">记</button>
         <button id="gear" class="gear" type="button" aria-label="打开设置" aria-expanded="false" aria-controls="page-settings" title="设置">⚙</button>
       </header>
 
-      <!-- 电脑版右上角的计划表。手机版不显示，手机用下面的「学习」页。 -->
-      <aside id="plan-widget" class="plan-widget" aria-label="计划表">
+      <!-- 计划表。电脑版固定在右上角；手机版平时收起，点顶栏的「计」从底部滑出来（和「学习」页是同一份计划）。 -->
+      <div id="sheet-backdrop" class="sheet-backdrop" aria-hidden="true"></div>
+      <aside id="plan-widget" class="plan-widget" aria-label="计划表" tabindex="-1">
         <button id="plan-toggle" class="plan-head" type="button" aria-expanded="true">
           <span>计划表</span>
           <span id="plan-count" class="plan-count"></span>
@@ -69,6 +71,7 @@
             <input id="plan-mini-text" maxlength="120" placeholder="加一条…" required />
             <button class="btn" type="submit" aria-label="加入计划">＋</button>
           </form>
+          <button id="plan-open-study" class="btn ghost sheet-only" type="button">打开学习页</button>
         </div>
       </aside>
       <svg class="meander" viewBox="0 0 120 12" preserveAspectRatio="none" aria-hidden="true">
@@ -165,14 +168,16 @@
             <h2>记忆</h2>
             <p>这些是聊天里记下的事。记错了可以改，也可以删。</p>
           </div>
-          <form id="memory-form" class="stack inset">
-            <label>
-              加一条要记住的
-              <input id="memory-text" maxlength="200" placeholder="例如：喜欢晚上画画" required />
-            </label>
-            <button class="btn" type="submit">记住</button>
-          </form>
-          <div id="memory-list" class="list scroll"></div>
+          <div id="memory-host" class="scroll">
+            <form id="memory-form" class="stack inset">
+              <label>
+                加一条要记住的
+                <input id="memory-text" maxlength="200" placeholder="例如：喜欢晚上画画" required />
+              </label>
+              <button class="btn" type="submit">记住</button>
+            </form>
+            <div id="memory-list" class="list scroll"></div>
+          </div>
         </section>
 
         <section id="page-settings" class="page" hidden>

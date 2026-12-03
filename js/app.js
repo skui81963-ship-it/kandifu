@@ -160,6 +160,41 @@ function isDesktop() {
   return desktopQuery.matches;
 }
 
+// ---------- 手机：计划表抽屉 ----------
+function setSheet(open, options) {
+  const app = document.querySelector(".app");
+  const button = document.getElementById("plan-mobile");
+  const widget = document.getElementById("plan-widget");
+  const next = open && !isDesktop();
+  const was = app.classList.contains("sheet-open");
+  app.classList.toggle("sheet-open", next);
+  button.setAttribute("aria-expanded", String(next));
+  if (next && !was) {
+    void widget.offsetWidth;
+    widget.focus({ preventScroll: true });
+  } else if (!next && was && !(options && options.restoreFocus === false)) {
+    button.focus({ preventScroll: true });
+  }
+}
+
+// ---------- 手机：软键盘 ----------
+// 键盘占了多少高度写进 --kb；超过 80px 就给 .app 加 kb-open（收起底栏、压矮立绘）。
+function updateKeyboard() {
+  const app = document.querySelector(".app");
+  const vv = window.visualViewport;
+  if (isDesktop() || !vv) {
+    app.classList.remove("kb-open");
+    app.style.removeProperty("--kb");
+    return;
+  }
+  const kb = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+  const open = kb > 80;
+  app.style.setProperty("--kb", kb + "px");
+  const was = app.classList.contains("kb-open");
+  app.classList.toggle("kb-open", open);
+  if (open !== was && currentPage === "chat") requestAnimationFrame(() => scrollMessages(true));
+}
+
 // 手机：四个页面轮流显示，一次只显示一个。
 // 电脑：聊天一直在；设置、记忆和笔记是浮在上面的玻璃面板；学习计划在右上角。
 function restoreRecordNodes() {
@@ -169,7 +204,9 @@ function restoreRecordNodes() {
   const memoryList = document.getElementById("memory-list");
   const noteForm = document.getElementById("note-form");
   const noteList = document.getElementById("note-list");
-  if (memoryForm.parentElement !== memoryPage) memoryPage.append(memoryForm, memoryList);
+  // 手机的记忆页里，表单和列表放在同一个滚动区（#memory-host）里。
+  const memoryHost = document.getElementById("memory-host") || memoryPage;
+  if (memoryForm.parentElement !== memoryHost) memoryHost.append(memoryForm, memoryList);
   if (noteForm.parentElement !== notesPanel) notesPanel.append(noteForm, noteList);
 }
 
@@ -218,6 +255,9 @@ function showPage(name) {
   if (desktop && (name === "study" || name === "memory")) name = "chat";
   if (!desktop && name === "records") name = currentRecords === "notes" ? "study" : "memory";
   currentPage = name;
+  // 手机版靠这个标记决定要不要显示立绘和顶栏（只有聊天页显示）。
+  document.querySelector(".app").dataset.page = name;
+  if (name !== "chat") setSheet(false, { restoreFocus: false });
   if (name !== "records") restoreRecordNodes();
   for (const page of pages) {
     const visible = desktop ? page === "chat" || page === name : page === name;
@@ -724,14 +764,90 @@ function showStudy(tab) {
   document.getElementById("panel-notes").hidden = tab !== "notes";
 }
 
-// 电脑版立绘的唯一入口。
+// 立绘（电脑和手机共用）的唯一入口。
 // 第二版要做「不同情绪换不同立绘」：给每种情绪准备一张图，
 // 情绪变了就调用 setCg(那张图的地址)，别处不用动。现在只用角色卡里的头像这一张。
+// 换图时先把新图加载好，再和旧图交叉淡化 480ms（系统开了「减少动态效果」就直接换）。
+const CG_PLACEHOLDER = "assets/placeholder.svg";
+const CG_FADE_MS = 480;
+let cgCurrent = null;
+let cgToken = 0;
+let cgPending = null;
+
+function cgApply(src) {
+  const isPh = src === CG_PLACEHOLDER;
+  for (const id of ["cg", "cg-bg"]) {
+    const img = document.getElementById(id);
+    img.src = src;
+    img.classList.toggle("is-ph", isPh);
+  }
+  document.getElementById("cg-stage").classList.toggle("is-placeholder", isPh);
+}
+
+// 把正在进行的淡入立刻做完：旧的两张换成新图，临时叠上去的两张拿掉。
+function cgFinish() {
+  if (!cgPending) return;
+  const { src, layers, timer } = cgPending;
+  cgPending = null;
+  clearTimeout(timer);
+  const olds = ["cg-bg", "cg"].map((id) => document.getElementById(id));
+  olds.forEach((img) => {
+    img.style.transition = "none";
+    img.style.opacity = "";
+  });
+  cgApply(src);
+  layers.forEach((layer) => layer.remove());
+  void document.getElementById("cg").offsetWidth;
+  olds.forEach((img) => {
+    img.style.transition = "";
+  });
+}
+
+function cgFade(src) {
+  const olds = ["cg-bg", "cg"].map((id) => document.getElementById(id));
+  const isPh = src === CG_PLACEHOLDER;
+  const layers = olds.map((img) => {
+    const layer = img.cloneNode(false);
+    layer.removeAttribute("id");
+    layer.classList.add("cg-next");
+    layer.classList.toggle("is-ph", isPh);
+    layer.src = src;
+    layer.style.opacity = "0";
+    img.after(layer);
+    return layer;
+  });
+  void layers[1].offsetWidth;
+  requestAnimationFrame(() => {
+    layers.forEach((layer) => {
+      layer.style.opacity = "";
+    });
+    olds.forEach((img) => {
+      img.style.opacity = "0";
+    });
+  });
+  cgPending = { src, layers, timer: setTimeout(cgFinish, CG_FADE_MS + 40) };
+}
+
 function setCg(url) {
-  const src = url || "assets/placeholder.svg";
-  document.getElementById("cg").src = src;
-  document.getElementById("cg-bg").src = src;
-  document.getElementById("cg-stage").classList.toggle("is-placeholder", src === "assets/placeholder.svg");
+  const src = url || CG_PLACEHOLDER;
+  if (src === cgCurrent) return;
+  const token = ++cgToken;
+  cgFinish();
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (cgCurrent === null || reduce) {
+    cgCurrent = src;
+    cgApply(src);
+    return;
+  }
+  cgCurrent = src;
+  const probe = new Image();
+  probe.onload = () => {
+    if (token === cgToken) cgFade(src);
+  };
+  probe.onerror = () => {
+    if (token === cgToken) cgApply(src);
+  };
+  probe.src = src;
 }
 
 function applyBuddy() {
@@ -941,6 +1057,10 @@ function bind() {
     if (addPlan(document.getElementById("plan-mini-scope").value, input.value)) input.value = "";
   });
   document.getElementById("plan-toggle").addEventListener("click", (event) => {
+    if (!isDesktop()) {
+      setSheet(false);
+      return;
+    }
     const widget = document.getElementById("plan-widget");
     const folded = widget.classList.toggle("folded");
     event.currentTarget.setAttribute("aria-expanded", String(!folded));
@@ -970,13 +1090,35 @@ function bind() {
   });
   document.getElementById("settings-close").addEventListener("click", () => showPage("chat"));
   document.getElementById("records-close").addEventListener("click", () => showPage("chat"));
+  document.getElementById("plan-mobile").addEventListener("click", () => {
+    setSheet(!document.querySelector(".app").classList.contains("sheet-open"));
+  });
+  document.getElementById("sheet-backdrop").addEventListener("click", () => setSheet(false));
+  document.getElementById("plan-open-study").addEventListener("click", () => {
+    setSheet(false, { restoreFocus: false });
+    editing = null;
+    showPage("study");
+  });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", updateKeyboard);
+    window.visualViewport.addEventListener("scroll", updateKeyboard);
+  }
+  document.getElementById("draft").addEventListener("focus", () => {
+    setTimeout(() => scrollMessages(true), 300);
+  });
   document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !isDesktop() && document.querySelector(".app").classList.contains("sheet-open")) {
+      setSheet(false);
+      return;
+    }
     if (event.key === "Escape" && isDesktop() && (currentPage === "settings" || currentPage === "records")) {
       showPage("chat");
     }
   });
   // 拖动窗口宽度跨过 900px 时，重新摆一次页面。
   desktopQuery.addEventListener("change", () => {
+    setSheet(false, { restoreFocus: false });
+    updateKeyboard();
     if (!isDesktop() && currentPage === "records") {
       const tab = currentRecords;
       restoreRecordNodes();
@@ -1262,6 +1404,7 @@ function boot() {
   // 电脑版设置默认是收起的，所以刷新后总是从聊天开始。
   showPage(isDesktop() ? "chat" : hash || "chat");
   refreshStatus();
+  updateKeyboard();
 }
 
 boot();
