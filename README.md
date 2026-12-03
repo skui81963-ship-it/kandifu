@@ -26,10 +26,12 @@
 | `js/storage.js` | 聊天、记忆、计划、笔记存在 localStorage |
 | `js/api.js` | 把聊天和角色卡发给后端 |
 | `js/app.js` | 按钮和页面 |
+| `js/tts.js` | 回复旁的小喇叭和「自动朗读」开关；后端没开语音时改用浏览器朗读 |
 | `assets/placeholder.svg` | 还没有角色卡时的头像 |
 | `examples/example.card.json` | 一张虚构的示例卡，可以导入试试 |
 | `worker/persona.js` | 固定的安全底线，以及怎样把角色卡拼成提示 |
 | `worker/src/index.js` | 转发到 xAI；没有钥匙时走演示回复 |
+| `worker/tts.js` | `/api/tts` 语音合成（Fish，火山备选）。钥匙 `FISH_API_KEY` 和音色 `FISH_VOICE_ID` 只放 Secret |
 | `worker/wrangler.toml` | 模型名、允许哪些网页调用（`ALLOWED_ORIGINS`） |
 | `manifest.webmanifest` | 手机「添加到主屏幕」时用的名字和样式 |
 | `start.bat` | Windows 双击启动 |
