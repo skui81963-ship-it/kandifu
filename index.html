@@ -24,6 +24,16 @@
       图片和脚本都用相对路径，这样放到 GitHub Pages 的子目录里也能找到。
     -->
     <div class="app">
+      <!--
+        电脑版的立绘（视觉小说那种站在你面前的大图）。手机版不显示这一块。
+        换图只走 js/app.js 里的 setCg(url)。第二版做「情绪换立绘」时，
+        只要在情绪变化时调用 setCg(某张图的地址) 就行，不用改这里。
+      -->
+      <div id="cg-stage" class="cg-stage" aria-hidden="true">
+        <img id="cg-bg" class="cg-bg" src="assets/placeholder.svg" alt="" />
+        <img id="cg" class="cg" src="assets/placeholder.svg" alt="" />
+      </div>
+
       <header class="app-header">
         <img id="avatar" class="avatar" src="assets/placeholder.svg" alt="" />
         <div class="who">
@@ -31,7 +41,27 @@
           <p id="buddy-sub">还没有角色卡，现在是中立的学习搭档</p>
         </div>
         <p id="status" class="status" aria-live="polite">准备好了</p>
+        <button id="gear" class="gear" type="button" aria-label="打开设置" aria-expanded="false" aria-controls="page-settings" title="设置">⚙</button>
       </header>
+
+      <!-- 电脑版右上角的计划表。手机版不显示，手机用下面的「学习」页。 -->
+      <aside id="plan-widget" class="plan-widget" aria-label="计划表">
+        <button id="plan-toggle" class="plan-head" type="button" aria-expanded="true">
+          <span>计划表</span>
+          <span id="plan-count" class="plan-count"></span>
+        </button>
+        <div id="plan-body" class="plan-body">
+          <ul id="plan-mini" class="plan-mini"></ul>
+          <form id="plan-mini-form" class="plan-mini-form">
+            <select id="plan-mini-scope" aria-label="每天还是每周">
+              <option value="daily">今天</option>
+              <option value="weekly">本周</option>
+            </select>
+            <input id="plan-mini-text" maxlength="120" placeholder="加一条…" required />
+            <button class="btn" type="submit" aria-label="加入计划">＋</button>
+          </form>
+        </div>
+      </aside>
       <svg class="meander" viewBox="0 0 120 12" preserveAspectRatio="none" aria-hidden="true">
         <path
           d="M0 6 H8 V2 H16 V10 H24 V2 H32 V10 H40 V6 H48 V2 H56 V10 H64 V2 H72 V10 H80 V6 H88 V2 H96 V10 H104 V2 H112 V10 H120"
@@ -138,6 +168,7 @@
 
         <section id="page-settings" class="page" hidden>
           <div class="page-intro">
+            <button id="settings-close" class="close-btn" type="button" aria-label="收起设置">×</button>
             <h2>设置</h2>
             <p>角色卡、地址和备份都在这台浏览器里。钥匙不在这儿。</p>
           </div>

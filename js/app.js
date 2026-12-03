@@ -8,6 +8,7 @@ let sending = false;
 let editing = null;
 let pendingAvatar = null;
 let studyTab = "plan";
+let currentPage = "chat";
 let toastTimer = 0;
 
 function todayStr(date = new Date()) {
@@ -129,17 +130,34 @@ function setStatus(text) {
   document.getElementById("status").textContent = text;
 }
 
+// 窗口宽度 900px 以上算电脑版（要和 css/style.css 里的 min-width: 900px 保持一致）。
+const desktopQuery = window.matchMedia("(min-width: 900px)");
+
+function isDesktop() {
+  return desktopQuery.matches;
+}
+
+// 手机：四个页面轮流显示，一次只显示一个。
+// 电脑：聊天一直在，设置是浮在上面的一块面板，学习和记忆页不显示（计划在右上角）。
 function showPage(name) {
   const pages = ["chat", "study", "memory", "settings"];
   if (!pages.includes(name)) name = "chat";
+  const desktop = isDesktop();
+  if (desktop && (name === "study" || name === "memory")) name = "chat";
+  currentPage = name;
   for (const page of pages) {
-    document.getElementById("page-" + page).hidden = page !== name;
+    const visible = desktop ? page === "chat" || page === name : page === name;
+    document.getElementById("page-" + page).hidden = !visible;
   }
   document.querySelectorAll("#nav button").forEach((button) => {
     button.classList.toggle("active", button.dataset.page === name);
   });
-  if (location.hash !== "#" + name) history.replaceState(null, "", "#" + name);
-  if (name === "chat") scrollMessages(true);
+  const gear = document.getElementById("gear");
+  gear.setAttribute("aria-expanded", String(name === "settings"));
+  gear.setAttribute("aria-label", name === "settings" ? "收起设置" : "打开设置");
+  const hash = name === "chat" ? "" : "#" + name;
+  if (location.hash !== hash) history.replaceState(null, "", location.pathname + location.search + hash);
+  if (name === "chat" || desktop) scrollMessages(true);
   if (name === "settings") fillSettings();
 }
 
@@ -369,6 +387,12 @@ async function sendUserText(text, intent) {
           const message = state.messages.find((item) => item.id === replyId);
           message.content = visibleStreaming(raw);
           updateBubble(replyId);
+        } else if (event.type === "reset") {
+          // 后端说：前面那段是查资料前的开场白，扔掉，只留后面的正式回答。
+          raw = "";
+          const message = state.messages.find((item) => item.id === replyId);
+          message.content = "";
+          updateBubble(replyId);
         } else if (event.type === "status" && event.text) {
           setStatus(event.text);
         } else if (event.type === "done") {
@@ -408,7 +432,79 @@ async function sendUserText(text, intent) {
   }
 }
 
+function addPlan(scope, text) {
+  const clean = text.trim();
+  if (!clean) return false;
+  state.plans.push({
+    id: crypto.randomUUID(),
+    scope: scope === "weekly" ? "weekly" : "daily",
+    text: clean,
+    done: false,
+    date: todayStr(),
+    createdAt: Date.now(),
+  });
+  persist();
+  renderPlans();
+  return true;
+}
+
+function setPlanDone(id, done) {
+  const plan = state.plans.find((item) => item.id === id);
+  if (!plan) return;
+  plan.done = done;
+  persist();
+  renderPlans();
+}
+
+function deletePlan(id) {
+  state.plans = state.plans.filter((plan) => plan.id !== id);
+  persist();
+  renderPlans();
+}
+
+function clearDonePlans() {
+  state.plans = state.plans.filter((plan) => !plan.done);
+  persist();
+  renderPlans();
+}
+
+// 电脑版右上角的小计划表。和手机的「学习」页用的是同一份 state.plans。
+function renderPlanMini() {
+  const list = document.getElementById("plan-mini");
+  list.replaceChildren();
+  const today = todayStr();
+  const open = state.plans.filter((plan) => !plan.done).length;
+  document.getElementById("plan-count").textContent = state.plans.length ? `${open} 项没做` : "";
+  if (!state.plans.length) {
+    const empty = document.createElement("li");
+    empty.className = "plan-empty";
+    empty.textContent = "还没有计划。先定一件今天能做完的小事。";
+    list.appendChild(empty);
+    return;
+  }
+  for (const plan of state.plans) {
+    const item = document.createElement("li");
+    item.className = "plan-item" + (plan.done ? " done" : "");
+    item.dataset.id = plan.id;
+    const label = plan.scope === "weekly" ? "本周" : plan.date === today ? "今天" : plan.date;
+    item.innerHTML = `
+      <label>
+        <input type="checkbox" ${plan.done ? "checked" : ""} aria-label="完成" />
+        <span class="plan-text"><em>${escapeHtml(label)}</em>${escapeHtml(plan.text)}</span>
+      </label>
+      <button type="button" class="plan-del" data-action="delete-plan" aria-label="删除这一条">×</button>`;
+    list.appendChild(item);
+  }
+  if (state.plans.some((plan) => plan.done)) {
+    const clear = document.createElement("li");
+    clear.className = "plan-clear";
+    clear.innerHTML = '<button type="button" class="linkish" data-action="clear-done">清掉已完成的</button>';
+    list.appendChild(clear);
+  }
+}
+
 function renderPlans() {
+  renderPlanMini();
   const box = document.getElementById("plan-list");
   box.replaceChildren();
   if (!state.plans.length) {
@@ -540,6 +636,16 @@ function showStudy(tab) {
   document.getElementById("panel-notes").hidden = tab !== "notes";
 }
 
+// 电脑版立绘的唯一入口。
+// 第二版要做「不同情绪换不同立绘」：给每种情绪准备一张图，
+// 情绪变了就调用 setCg(那张图的地址)，别处不用动。现在只用角色卡里的头像这一张。
+function setCg(url) {
+  const src = url || "assets/placeholder.svg";
+  document.getElementById("cg").src = src;
+  document.getElementById("cg-bg").src = src;
+  document.getElementById("cg-stage").classList.toggle("is-placeholder", src === "assets/placeholder.svg");
+}
+
 function applyBuddy() {
   const card = currentCard();
   const name = StudyCard.displayName(card);
@@ -553,6 +659,7 @@ function applyBuddy() {
     document.title = "AI 学习搭档";
   }
   const src = StudyCard.avatarSrc(card);
+  setCg(src);
   document.getElementById("avatar").src = src;
   document.querySelectorAll(".avatar-sm").forEach((img) => {
     img.src = src;
@@ -704,45 +811,60 @@ function bind() {
     event.preventDefault();
     const text = document.getElementById("plan-text").value.trim();
     if (!text) return;
-    state.plans.push({
-      id: crypto.randomUUID(),
-      scope: document.getElementById("plan-scope").value === "weekly" ? "weekly" : "daily",
-      text,
-      done: false,
-      date: todayStr(),
-      createdAt: Date.now(),
-    });
+    addPlan(document.getElementById("plan-scope").value, text);
     document.getElementById("plan-text").value = "";
-    persist();
-    renderPlans();
   });
 
   document.getElementById("plan-list").addEventListener("change", (event) => {
     if (event.target.type !== "checkbox") return;
     const id = event.target.closest("[data-id]").dataset.id;
-    const plan = state.plans.find((item) => item.id === id);
-    if (!plan) return;
-    plan.done = event.target.checked;
-    persist();
-    renderPlans();
+    setPlanDone(id, event.target.checked);
   });
 
   document.getElementById("plan-list").addEventListener("click", (event) => {
     const button = event.target.closest("button");
     if (!button) return;
     if (button.dataset.action === "clear-done") {
-      state.plans = state.plans.filter((plan) => !plan.done);
-      persist();
-      renderPlans();
+      clearDonePlans();
       return;
     }
     if (button.dataset.action === "delete-plan") {
-      const id = button.closest("[data-id]").dataset.id;
-      state.plans = state.plans.filter((plan) => plan.id !== id);
-      persist();
-      renderPlans();
+      deletePlan(button.closest("[data-id]").dataset.id);
     }
   });
+
+  // 电脑版：右上角计划表、设置齿轮。
+  const mini = document.getElementById("plan-mini");
+  mini.addEventListener("change", (event) => {
+    if (event.target.type !== "checkbox") return;
+    setPlanDone(event.target.closest("[data-id]").dataset.id, event.target.checked);
+  });
+  mini.addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    if (button.dataset.action === "clear-done") clearDonePlans();
+    else if (button.dataset.action === "delete-plan") deletePlan(button.closest("[data-id]").dataset.id);
+  });
+  document.getElementById("plan-mini-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const input = document.getElementById("plan-mini-text");
+    if (addPlan(document.getElementById("plan-mini-scope").value, input.value)) input.value = "";
+  });
+  document.getElementById("plan-toggle").addEventListener("click", (event) => {
+    const widget = document.getElementById("plan-widget");
+    const folded = widget.classList.toggle("folded");
+    event.currentTarget.setAttribute("aria-expanded", String(!folded));
+  });
+  document.getElementById("gear").addEventListener("click", () => {
+    editing = null;
+    showPage(currentPage === "settings" ? "chat" : "settings");
+  });
+  document.getElementById("settings-close").addEventListener("click", () => showPage("chat"));
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && isDesktop() && currentPage === "settings") showPage("chat");
+  });
+  // 拖动窗口宽度跨过 900px 时，重新摆一次页面。
+  desktopQuery.addEventListener("change", () => showPage(currentPage));
 
   document.getElementById("checkin-form").addEventListener("submit", (event) => {
     event.preventDefault();
@@ -1003,7 +1125,8 @@ function boot() {
   bind();
   renderAll();
   const hash = location.hash.replace("#", "");
-  showPage(hash || "chat");
+  // 电脑版设置默认是收起的，所以刷新后总是从聊天开始。
+  showPage(isDesktop() ? "chat" : hash || "chat");
   refreshStatus();
 }
 
