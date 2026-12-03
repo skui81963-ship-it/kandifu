@@ -4,26 +4,50 @@
 
 import { buildSystemPrompt, normalizeCard } from "../persona.js";
 
-const PAGES_ORIGIN = "https://skui81963-ship-it.github.io";
-const LOCALHOST = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+// 允许哪些网页来调用后端：由 wrangler.toml 里的 ALLOWED_ORIGINS 决定（逗号隔开）。
+// 没写这个变量时，只允许自己电脑上的 5500 端口。
+const DEFAULT_ORIGINS = "http://127.0.0.1:5500,http://localhost:5500";
+let allowedOrigins = DEFAULT_ORIGINS.split(",");
 
-// 浏览器发来的 Origin 必须是 GitHub Pages 或自己的电脑。
-// 注意：这只能拦住「别的网页」，拦不住别人直接用 curl 调用。
+function configure(env) {
+  const list = String((env && env.ALLOWED_ORIGINS) || DEFAULT_ORIGINS)
+    .split(",")
+    .map((item) => item.trim().replace(/\/$/, ""))
+    .filter(Boolean);
+  allowedOrigins = list;
+}
+
+// 浏览器发来的 Origin 必须在名单里。
+// 注意：这只能拦住「别的网页」，拦不住别人直接用 curl 调用。真正的锁是访问口令。
 function isAllowedOrigin(origin) {
-  return origin === PAGES_ORIGIN || LOCALHOST.test(origin);
+  return allowedOrigins.includes(origin);
 }
 
 function corsHeaders(origin) {
   const headers = {
     Vary: "Origin",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Allow-Headers": "Content-Type, X-Access-Code",
     "Access-Control-Max-Age": "86400",
   };
   if (origin && isAllowedOrigin(origin)) {
     headers["Access-Control-Allow-Origin"] = origin;
   }
   return headers;
+}
+
+// 访问口令：设置了 ACCESS_CODE 这个 Secret 以后，除健康检查外的 /api/* 都要带对口令。
+// 先把两边都变成固定长度的 SHA-256 再逐字节比，比较时间和对了几位无关。
+async function digest(text) {
+  const bytes = new TextEncoder().encode(String(text));
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+}
+
+export async function codeMatches(given, expected) {
+  const [a, b] = await Promise.all([digest(given), digest(expected)]);
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) diff |= a[i] ^ b[i];
+  return diff === 0;
 }
 
 function json(body, status, origin) {
@@ -338,6 +362,7 @@ async function handleChat(request, env, origin) {
 
 export default {
   async fetch(request, env) {
+    configure(env);
     const origin = request.headers.get("Origin");
     // 没有 Origin 的请求（例如你自己用 curl）放行，方便本地检查。
     // 浏览器的跨站请求一定会带 Origin。
@@ -356,10 +381,23 @@ export default {
           name: "study-buddy",
           mock: !env.XAI_API_KEY,
           model: env.XAI_MODEL || "grok-4.7",
+          // 告诉网页：这个后端要不要口令。只说「要不要」，不说口令是什么。
+          locked: Boolean(env.ACCESS_CODE),
         },
         200,
         origin,
       );
+    }
+    // 健康检查之外的接口，设置了口令就必须带对。
+    if (env.ACCESS_CODE && url.pathname.startsWith("/api/")) {
+      const given = request.headers.get("X-Access-Code") || "";
+      if (!(await codeMatches(given, env.ACCESS_CODE))) {
+        return json(
+          { error: given ? "访问口令不对。" : "需要访问口令。", code: "access_code" },
+          401,
+          origin,
+        );
+      }
     }
     if (request.method === "POST" && url.pathname === "/api/chat") {
       return handleChat(request, env, origin);

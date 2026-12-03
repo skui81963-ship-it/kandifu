@@ -1,9 +1,10 @@
 // 不需要真钥匙。检查演示回复、跨域，以及转发给 xAI 的请求长什么样。
 import assert from "node:assert/strict";
-import worker, { buildMockReply } from "./src/index.js";
+import worker, { buildMockReply, codeMatches } from "./src/index.js";
 import { SAFETY } from "./persona.js";
 
-const PAGES = "https://skui81963-ship-it.github.io";
+// 测试用的虚构网页地址，不是真的。
+const PAGES = "https://study-buddy-demo.pages.dev";
 
 function request(path, { method = "GET", origin, body } = {}) {
   const headers = {};
@@ -47,20 +48,21 @@ await check("健康检查会说明现在是不是演示模式", async () => {
   assert.equal(body.model, "grok-4.7");
 });
 
-await check("GitHub Pages 和 localhost 可以跨域，别的网站不行", async () => {
-  for (const origin of [PAGES, "http://127.0.0.1:5500", "http://localhost:8000"]) {
-    const response = await worker.fetch(request("/api/health", { origin }), {});
+await check("名单里的网页和本机 5500 可以跨域，别的网站不行", async () => {
+  const env = { ALLOWED_ORIGINS: PAGES + ", http://127.0.0.1:5500 ,http://localhost:5500/" };
+  for (const origin of [PAGES, "http://127.0.0.1:5500", "http://localhost:5500"]) {
+    const response = await worker.fetch(request("/api/health", { origin }), env);
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("Access-Control-Allow-Origin"), origin);
   }
   const preflight = await worker.fetch(
     request("/api/chat", { method: "OPTIONS", origin: "http://127.0.0.1:5500" }),
-    {},
+    env,
   );
   assert.equal(preflight.status, 204);
 
   for (const origin of ["https://evil.example", "http://localhost.evil.com", "null"]) {
-    const response = await worker.fetch(request("/api/chat", { method: "POST", origin, body: {} }), {});
+    const response = await worker.fetch(request("/api/chat", { method: "POST", origin, body: {} }), env);
     assert.equal(response.status, 403, origin);
     assert.equal(response.headers.get("Access-Control-Allow-Origin"), null);
   }
@@ -75,7 +77,7 @@ await check("没有钥匙时，讲网页会带笔记标记和来源", async () =
         messages: [{ role: "user", content: "用大白话讲讲，HTML 是什么？" }],
       },
     }),
-    { MOCK_DELAY_MS: "0" },
+    { MOCK_DELAY_MS: "0", ALLOWED_ORIGINS: PAGES },
   );
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-type"), /text\/event-stream/);
@@ -244,6 +246,76 @@ await check("查资料前先说的一句开场白会被丢掉，只留最后的�
   } finally {
     globalThis.fetch = original;
   }
+});
+
+// ---- 上线用：ALLOWED_ORIGINS 和访问口令 ----
+
+await check("没写 ALLOWED_ORIGINS 时，只放行本机 5500", async () => {
+  const ok = await worker.fetch(request("/api/health", { origin: "http://127.0.0.1:5500" }), {});
+  assert.equal(ok.headers.get("Access-Control-Allow-Origin"), "http://127.0.0.1:5500");
+  const other = await worker.fetch(request("/api/health", { origin: PAGES }), {});
+  assert.equal(other.status, 403);
+  assert.equal(other.headers.get("Access-Control-Allow-Origin"), null);
+});
+
+await check("预检请求会允许 X-Access-Code 这个头", async () => {
+  const response = await worker.fetch(
+    request("/api/chat", { method: "OPTIONS", origin: PAGES }),
+    { ALLOWED_ORIGINS: PAGES, ACCESS_CODE: "abc" },
+  );
+  assert.equal(response.status, 204);
+  assert.equal(response.headers.get("Access-Control-Allow-Origin"), PAGES);
+  assert.match(response.headers.get("Access-Control-Allow-Headers"), /X-Access-Code/i);
+  assert.match(response.headers.get("Access-Control-Allow-Headers"), /Content-Type/i);
+});
+
+await check("设了 ACCESS_CODE：没带或带错口令是 401，带对才放行，健康检查不用口令", async () => {
+  const env = { ACCESS_CODE: "open-sesame", ALLOWED_ORIGINS: PAGES, MOCK_DELAY_MS: "0" };
+  const body = { messages: [{ role: "user", content: "你好" }] };
+  const chat = (code) => {
+    const req = request("/api/chat", { method: "POST", origin: PAGES, body });
+    if (code !== undefined) req.headers.set("X-Access-Code", code);
+    return worker.fetch(req, env);
+  };
+
+  const none = await chat();
+  assert.equal(none.status, 401);
+  assert.equal((await none.json()).code, "access_code");
+  assert.equal(none.headers.get("Access-Control-Allow-Origin"), PAGES);
+
+  assert.equal((await chat("wrong")).status, 401);
+  assert.equal((await chat("open-sesam")).status, 401);
+  assert.equal((await chat("open-sesame")).status, 200);
+
+  const health = await worker.fetch(request("/api/health", { origin: PAGES }), env);
+  assert.equal(health.status, 200);
+  const info = await health.json();
+  assert.equal(info.locked, true);
+  assert.equal(JSON.stringify(info).includes("open-sesame"), false);
+
+  const unknown = await worker.fetch(request("/api/nope", { origin: PAGES }), env);
+  assert.equal(unknown.status, 401);
+});
+
+await check("没设 ACCESS_CODE（本地开发）：不要口令，健康检查 locked 为 false", async () => {
+  const response = await worker.fetch(
+    request("/api/chat", {
+      method: "POST",
+      origin: "http://127.0.0.1:5500",
+      body: { messages: [{ role: "user", content: "你好" }] },
+    }),
+    { MOCK_DELAY_MS: "0" },
+  );
+  assert.equal(response.status, 200);
+  const health = await worker.fetch(request("/api/health"), {});
+  assert.equal((await health.json()).locked, false);
+});
+
+await check("codeMatches 对长度不同、空值都不会出错", async () => {
+  assert.equal(await codeMatches("a", "a"), true);
+  assert.equal(await codeMatches("", "a"), false);
+  assert.equal(await codeMatches("a".repeat(5000), "a"), false);
+  assert.equal(await codeMatches("口令", "口令"), true);
 });
 
 if (failed) {

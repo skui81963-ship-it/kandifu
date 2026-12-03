@@ -1,9 +1,11 @@
-# 学习搭档的后端配置。项目名沿用仓库名，方便和 GitHub 仓库对上。
+# 学习搭档的后端配置。
 # 部署：在 worker 目录执行 npx wrangler deploy
-# 钥匙不要写在这个文件里。用下面这条命令放进 Cloudflare 的 Secret：
+# 钥匙和口令不要写在这个文件里。用下面这两条命令放进 Cloudflare 的 Secret：
 #   npx wrangler secret put XAI_API_KEY
+#   npx wrangler secret put ACCESS_CODE
 
-name = "kandifu"
+# 后端名字。部署后网址是 https://kandifu-worker.你的子域名.workers.dev
+name = "kandifu-worker"
 main = "src/index.js"
 compatibility_date = "2025-04-01"
 
@@ -13,3 +15,8 @@ compatibility_date = "2025-04-01"
 XAI_MODEL = "grok-4.7"
 # low 让聊天更快。想让讲解更慢、更仔细，可以改成 medium。
 XAI_REASONING = "low"
+# 允许哪些网页来调用这个后端（逗号隔开，结尾不要加斜杠）。
+# 现在只写了自己电脑上的地址。部署 Pages 以后，把它的网址加在后面，例如：
+#   "http://127.0.0.1:5500,http://localhost:5500,https://你的项目名.pages.dev"
+# 改完要重新运行 npx wrangler deploy 才生效。
+ALLOWED_ORIGINS = "http://127.0.0.1:5500,http://localhost:5500"
