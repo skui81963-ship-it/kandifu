@@ -4,6 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#f3efe6" />
+    <!-- 手机「添加到主屏幕」以后，像一个 App 一样全屏打开（没有地址栏）。 -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="学习搭档" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <!-- 主屏幕图标（可选）：把 180x180 的 PNG 放到 assets/apple-touch-icon.png。没有这个文件也能用，只是图标会是网页截图。 -->
+    <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
     <title>AI 学习搭档</title>
     <meta name="description" content="一个空白的 AI 学习搭档。角色由你自己导入的角色卡决定。" />
     <link rel="icon" href="assets/placeholder.svg" />
@@ -224,8 +232,12 @@
                 <code id="config-url"></code>
               </p>
               <label>
-                这台浏览器改用这个地址
-                <input id="worker-url" type="url" placeholder="留空就用上面的默认地址" />
+                后端地址（这台浏览器改用这个地址）
+                <input id="worker-url" type="url" inputmode="url" autocapitalize="off" placeholder="留空就用上面的默认地址" />
+              </label>
+              <label>
+                访问口令（后端设了口令才需要）
+                <input id="access-code" type="password" autocomplete="off" autocapitalize="off" placeholder="只存在这台浏览器里，不会进备份" />
               </label>
               <label class="checkline">
                 <input id="mock-mode" type="checkbox" />

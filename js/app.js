@@ -116,7 +116,29 @@ function persist() {
 function workerBase() {
   const override = (state.settings.workerUrl || "").trim();
   const fallback = (window.STUDY_CONFIG && window.STUDY_CONFIG.workerUrl) || "";
-  return (override || fallback).replace(/\/$/, "");
+  const base = (override || fallback).replace(/\/$/, "");
+  // 地址里还留着 <子域名> 这样的占位符，说明还没部署，当作没填。
+  return /[<>]/.test(base) ? "" : base;
+}
+
+// 访问口令单独放一个键，不放进 state，所以「导出备份」不会带上它。
+const ACCESS_CODE_KEY = "studybuddy.accessCode";
+
+function accessCode() {
+  try {
+    return localStorage.getItem(ACCESS_CODE_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function saveAccessCode(value) {
+  try {
+    if (value) localStorage.setItem(ACCESS_CODE_KEY, value);
+    else localStorage.removeItem(ACCESS_CODE_KEY);
+  } catch {
+    toast("这台浏览器不让存口令（可能开了无痕模式）");
+  }
 }
 
 function toast(text) {
@@ -434,6 +456,7 @@ async function sendUserText(text, intent) {
   try {
     await StudyApi.chat({
       url: workerBase(),
+      accessCode: accessCode(),
       mock: state.settings.mockMode,
       messages: history,
       context: buildContext(intent),
@@ -479,10 +502,18 @@ async function sendUserText(text, intent) {
     const partial = visibleStreaming(raw);
     message.pending = false;
     message.kind = partial ? undefined : "error";
-    message.content = partial ? `${partial}\n\n（说到这儿断了：${err.message}）` : `哎呀，线断了。${err.message}`;
+    message.content = partial
+      ? `${partial}\n\n（说到这儿断了：${err.message}）`
+      : err.code === "access_code"
+        ? err.message
+        : `哎呀，线断了。${err.message}`;
     persist();
     renderChat();
-    setStatus("没连上");
+    setStatus(err.code === "access_code" ? "要口令" : "没连上");
+    if (err.code === "access_code") {
+      toast("需要访问口令");
+      showPage("settings");
+    }
   } finally {
     sending = false;
     document.getElementById("send").disabled = false;
@@ -784,6 +815,7 @@ function fillSettings() {
   const configUrl = (window.STUDY_CONFIG && window.STUDY_CONFIG.workerUrl) || "";
   document.getElementById("config-url").textContent = configUrl || "（还没写）";
   document.getElementById("worker-url").value = state.settings.workerUrl || "";
+  document.getElementById("access-code").value = accessCode();
   document.getElementById("mock-mode").checked = Boolean(state.settings.mockMode);
   fillCardForm();
 }
@@ -802,7 +834,8 @@ async function refreshStatus() {
     const health = await StudyApi.health(base);
     const model = document.getElementById("model-line");
     model.textContent = health.model ? "后端模型：" + health.model : "";
-    setStatus(health.mock ? "演示模式" : "已连上");
+    if (health.locked && !accessCode()) setStatus("要口令");
+    else setStatus(health.mock ? "演示模式" : "已连上");
   } catch {
     setStatus("没连上");
   }
@@ -1165,6 +1198,7 @@ function bind() {
   document.getElementById("settings-form").addEventListener("submit", (event) => {
     event.preventDefault();
     state.settings.workerUrl = document.getElementById("worker-url").value.trim();
+    saveAccessCode(document.getElementById("access-code").value.trim());
     state.settings.mockMode = document.getElementById("mock-mode").checked;
     persist();
     toast("设置已保存");

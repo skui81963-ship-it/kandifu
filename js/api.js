@@ -33,19 +33,31 @@ const StudyApi = (() => {
     }
   }
 
-  async function chat({ url, mock, messages, context, card, onEvent }) {
+  async function chat({ url, accessCode, mock, messages, context, card, onEvent }) {
     if (!url) {
-      throw new Error("还没有 Worker 地址。打开「设置」填上。");
+      throw new Error("还没有后端地址。打开「设置」，在「后端地址」里填上。");
     }
+    const headers = { "Content-Type": "application/json" };
+    // 访问口令只放在请求头里，不放进聊天内容。后端没设口令时，这个头会被忽略。
+    if (accessCode) headers["X-Access-Code"] = accessCode;
     const response = await fetch(url + "/api/chat", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({ messages, context, card: card || null, mock: Boolean(mock) }),
     });
 
     const type = response.headers.get("content-type") || "";
     if (!response.ok || type.includes("application/json")) {
       const errBody = await response.json().catch(() => ({}));
+      if (response.status === 401 || errBody.code === "access_code") {
+        const err = new Error(
+          accessCode
+            ? "访问口令不对。打开「设置」，在「访问口令」里重新填一遍。"
+            : "这个后端需要访问口令。打开「设置」，在「访问口令」里填上就能聊了。",
+        );
+        err.code = "access_code";
+        throw err;
+      }
       const message = errBody.error || "暂时没有回音。";
       // detail 已在后端去掉钥匙，只用来看清是网络问题还是钥匙问题。
       const detail = errBody.detail ? "（" + errBody.detail + "）" : "";
