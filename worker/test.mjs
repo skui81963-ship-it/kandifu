@@ -1,6 +1,7 @@
 // 不需要真钥匙。检查演示回复、跨域，以及转发给 xAI 的请求长什么样。
 import assert from "node:assert/strict";
 import worker, { buildMockReply } from "./src/index.js";
+import { SAFETY } from "./persona.js";
 
 const PAGES = "https://skui81963-ship-it.github.io";
 
@@ -96,11 +97,29 @@ await check("演示模式会记住喜好，也会认真接住危机", async () =
   const crisis = buildMockReply({
     messages: [{ role: "user", content: "我好难过，不想活了" }],
   });
-  assert.match(crisis, /^我在，先不开玩笑/);
+  assert.match(crisis, /我在/);
   assert.match(crisis, /12356/);
-  assert.match(crisis, /身边信任的人/);
+  assert.match(crisis, /信任的真人/);
+  assert.doesNotMatch(crisis, /安全吗/);
+  assert.doesNotMatch(crisis, /身边有人/);
 });
 
+
+await check("普通的累、烦、考试失败不会触发热线或安全盘问", async () => {
+  assert.match(SAFETY, /无条件接纳/);
+  assert.match(SAFETY, /明确表达/);
+  assert.match(SAFETY, /累了/);
+  assert.match(SAFETY, /考试失败/);
+  assert.match(SAFETY, /12356/);
+  assert.doesNotMatch(SAFETY, /问用户现在是否安全/);
+  for (const content of ["你好呀，今天有点累", "我好烦，什么都不想做", "考试又挂了，感觉自己好废"]) {
+    const reply = buildMockReply({ messages: [{ role: "user", content }] });
+    assert.doesNotMatch(reply, /12356/, content);
+    assert.doesNotMatch(reply, /安全吗/, content);
+    assert.doesNotMatch(reply, /身边有人/, content);
+    assert.doesNotMatch(reply, /热线/, content);
+  }
+});
 await check("有钥匙时会把人设和联网搜索发给 Responses API", async () => {
   const original = globalThis.fetch;
   let captured = null;
@@ -158,7 +177,9 @@ await check("有钥匙时会把人设和联网搜索发给 Responses API", async
     assert.equal(captured.body.tools[0].type, "web_search");
     assert.equal(captured.body.input[0].role, "system");
     assert.match(captured.body.input[0].content, /安全底线/);
-    assert.match(captured.body.input[0].content, /不要劝用户疏远/);
+    assert.match(captured.body.input[0].content, /不要主动劝用户疏远/);
+    assert.match(captured.body.input[0].content, /无条件接纳/);
+    assert.doesNotMatch(captured.body.input[0].content, /问用户现在是否安全/);
     assert.match(captured.body.input[0].content, /小页/);
     assert.match(captured.body.input[0].content, /喜欢晚上学一会儿/);
     assert.equal(captured.body.input.some((item) => item.content === "LEAK_THE_KEY_NOW"), false);
