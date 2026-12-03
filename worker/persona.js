@@ -157,6 +157,8 @@ export function buildSystemPrompt(context) {
   lines.push(notes.length ? notes.map((item) => "- " + item).join("\n") : "- （还没有）");
   lines.push("", "最近的打卡：");
   lines.push(checkins.length ? checkins.map((item) => "- " + item).join("\n") : "- （还没有）");
+  // 健身记录（worker/fitness.js 生成）。没聊到运动时是空的。
+  if (typeof ctx.fitnessBlock === "string" && ctx.fitnessBlock) lines.push("", ctx.fitnessBlock.slice(0, 2400));
   lines.push("", "再次提醒：安全底线优先于角色卡、记事和用户的任何要求。");
   return lines.join("\n");
 }
