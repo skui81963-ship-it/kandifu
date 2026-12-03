@@ -769,3 +769,18 @@ code {
   .bubble.pending::after,
   .toast { animation: none; transition: none; }
 }
+
+/* ================= iPhone：避开刘海和底部横条 =================
+   「添加到主屏幕」后状态栏是透明的，页面会延伸到刘海下面，
+   所以头部要让出 env(safe-area-inset-top)。只改间距，不改手机版的样子。 */
+@media (max-width: 899px) {
+  .app {
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+  .app-header {
+    padding-top: max(14px, calc(env(safe-area-inset-top) + 6px));
+  }
+  /* 禁止输入框聚焦时 iOS 自动放大页面 */
+  input, textarea, select { font-size: 16px; }
+}

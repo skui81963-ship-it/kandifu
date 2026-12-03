@@ -30,7 +30,8 @@
 | `examples/example.card.json` | 一张虚构的示例卡，可以导入试试 |
 | `worker/persona.js` | 固定的安全底线，以及怎样把角色卡拼成提示 |
 | `worker/src/index.js` | 转发到 xAI；没有钥匙时走演示回复 |
-| `worker/wrangler.toml` | 模型名 |
+| `worker/wrangler.toml` | 模型名、允许哪些网页调用（`ALLOWED_ORIGINS`） |
+| `manifest.webmanifest` | 手机「添加到主屏幕」时用的名字和样式 |
 | `start.bat` | Windows 双击启动 |
 | `start.command` | macOS 双击启动 |
 
@@ -66,7 +67,7 @@ npm run dev
 python3 -m http.server 5500
 ```
 
-然后打开 <http://127.0.0.1:5500>。不要直接双击 `index.html`。那样浏览器认为来源是 `null`，后端会拒绝。这叫 CORS：网页和接口不在同一个地址时，接口必须明确允许。这里允许你自己电脑上的 `localhost` / `127.0.0.1`，以及以后的 GitHub Pages 地址。
+然后打开 <http://127.0.0.1:5500>。不要直接双击 `index.html`。那样浏览器认为来源是 `null`，后端会拒绝。这叫 CORS：网页和接口不在同一个地址时，接口必须明确允许。这里允许你自己电脑上的 `localhost:5500` / `127.0.0.1:5500`，上线以后再加上 Pages 地址（见「上线到网上」）。
 
 ## 角色卡
 
@@ -147,27 +148,78 @@ python3 -m http.server 5500
 
 2026 年 12 月的 [xAI 文档](https://docs.x.ai/developers/models)里，旗舰模型是 `grok-4.7`。联网搜索在 [Responses API](https://docs.x.ai/developers/tools/web-search)：`https://api.x.ai/v1/responses`，工具是 `web_search`。旧的 `/v1/chat/completions` 已不再提供联网搜索，所以这里不用它。模型名在 `worker/wrangler.toml` 的 `XAI_MODEL`。
 
-## 可选：以后放到网上
+## 上线到网上（Cloudflare）
 
-本地用顺了，才需要这一步。
+想在 iPhone 上随时用，就要放到网上：网页放在 Cloudflare Pages，后端放在 Cloudflare Worker。两个都有免费额度。本地用顺了再做这一步也不迟。
 
-1. 注册 [Cloudflare](https://dash.cloudflare.com/)。
-2. 在 `worker` 目录：
+先弄清三件事：
 
-   ```bash
-   npx wrangler login
-   npx wrangler secret put XAI_API_KEY
-   npx wrangler deploy
+- **钥匙（`XAI_API_KEY`）** 只放在 Worker 的 Secret 里，不写进任何文件。
+- **访问口令（`ACCESS_CODE`）** 是你自己编的一句话，比如 `橘子汽水2026`。网址一旦公开，任何人都能请求你的 Worker 并消耗你的 xAI 额度，口令就是那把锁。设置以后，除健康检查外的所有请求都要带对口令，不对就返回 401。**上线一定要设。**
+- **角色卡永远不上传。** 仓库和 Pages 里只有空白模板，你的卡片只存在你自己设备的浏览器里（见下面「在 iPhone 上导入角色卡」）。
+
+### 第 1 步：部署后端（Worker）
+
+先注册 [Cloudflare](https://dash.cloudflare.com/)，再在 `worker` 目录运行：
+
+```bash
+npm install
+npx wrangler login               # 浏览器会打开，登录 Cloudflare 并点「允许」
+npx wrangler deploy              # 第一次会问你起一个 workers.dev 子域名，随便取
+npx wrangler secret put XAI_API_KEY   # 按提示粘贴钥匙，回车。粘贴时屏幕不会显示，这是正常的
+npx wrangler secret put ACCESS_CODE   # 粘贴你编的口令
+```
+
+`deploy` 成功后会打印后端地址，形如 `https://kandifu-worker.你的子域名.workers.dev`，记下来。浏览器打开它后面加 `/api/health`，看到 `"ok":true` 就是部署成功了。`"mock":false` 说明钥匙已经生效，`"locked":true` 说明口令已经生效。
+
+### 第 2 步：部署网页（Pages）
+
+1. 在 Cloudflare 控制台打开 Workers 和 Pages，点「创建应用程序」。页面最下面有一个小链接「Pages」（或「Get started / Continue to Pages」），点它，选「导入现有 Git 存储库」。
+2. 连接 GitHub，选这个仓库，点「开始设置」。
+3. 项目名称填 `kandifu`（网址就是 `https://kandifu.pages.dev`；如果名字被占用，Cloudflare 会加后缀，以它给你的为准）。
+4. 生产分支选 `main`。框架预设选「无」。**构建命令留空。构建输出目录填 `/`（就是仓库根目录）。** 点「保存并部署」。
+5. 以后每次往 `main` 推送新代码，Pages 会自动更新。
+
+### 第 3 步：把两边接起来
+
+1. 打开 `worker/wrangler.toml`，把 Pages 的网址加进 `ALLOWED_ORIGINS`（逗号隔开，结尾不要斜杠）：
+
+   ```toml
+   ALLOWED_ORIGINS = "http://127.0.0.1:5500,http://localhost:5500,https://kandifu.pages.dev"
    ```
 
-   记下它打印的 `https://....workers.dev` 地址。
-3. 把这个地址写进 `js/config.js` 的 `workerUrl`，提交并推送。设置页里填的地址会盖过文件，只对这台浏览器生效。
-4. GitHub 仓库 Settings → Pages，Branch 选 `main`，文件夹选 `/ (root)`。
-5. 打开 `https://skui81963-ship-it.github.io/kandifu/`。
+   然后在 `worker` 目录再运行一次 `npx wrangler deploy`。不加的话，浏览器会因为 CORS 拦住请求。
+2. 打开 `js/config.js`，把 `productionWorkerUrl` 里的 `<子域名>` 换成你自己的，提交并推送。Pages 会自动更新。
+   > 不想改文件也可以：在网页「设置」里填「后端地址」，只对这台浏览器生效。
+3. 在网页上打开「设置」，填「访问口令」，点「保存设置」。顶部显示「已连上」就通了。如果没填或填错，聊天时会提示你去填。
 
-如果 GitHub 用户名改了，Pages 的来源也会变。那时要改 `worker/src/index.js` 里的 `PAGES_ORIGIN`，再重新部署。
+之后换了口令：`npx wrangler secret put ACCESS_CODE` 重新设一次，各个设备上的网页里也换成新的。
 
-CORS 只限制哪些网页能从浏览器调用。知道 Worker 网址的人仍可以直接请求它、消耗额度。没有登录。不要把网址发到公开论坛。
+### 在 iPhone 上用（添加到主屏幕）
+
+1. 用 **Safari**（不要用微信或其他浏览器里的内置页面）打开你的 Pages 网址。
+2. 点屏幕底部中间的「分享」按钮（方框带向上箭头），向下滑，点「添加到主屏幕」，名字保持「学习搭档」，点右上角「添加」。
+3. 回到桌面，**从这个新图标打开**。它会全屏打开，没有地址栏，像一个 App。
+4. 注意：Safari 和主屏幕图标是两个互相独立的「小房间」，数据不共享。所以口令、角色卡都要在**从主屏幕图标打开之后**再设置和导入。
+5. 主屏幕图标默认是网页截图。想要好看的图标：把一张 180×180 的 PNG 命名为 `assets/apple-touch-icon.png` 放进仓库（GitHub 网页上 Add file → Upload files），然后删掉旧图标重新添加到主屏幕。没有这张图也完全能用。
+
+### 在 iPhone 上导入角色卡
+
+角色卡是私密文件，**不会也不应该上传到 GitHub 或 Pages**。把 `.card.json` 文件传到手机的「文件」App 里（AirDrop、iCloud 云盘、或微信「文件传输助手」保存到「文件」都行）。然后在主屏幕打开网页 → 「设置」 → 角色卡 → 「导入」，在弹出的选择器里点「浏览」，找到那个文件。导入后卡片只存在这个浏览器里。
+
+头像是内嵌在卡片里的图片，几百 KB 以内浏览器都存得下。iPhone 的浏览器存储空间有限，不要塞超大头像。
+
+### 常用的小命令
+
+| 想做什么 | 命令（在 `worker` 目录） |
+| --- | --- |
+| 换钥匙 | `npx wrangler secret put XAI_API_KEY` |
+| 换口令 | `npx wrangler secret put ACCESS_CODE` |
+| 去掉口令（只建议本地调试用） | `npx wrangler secret delete ACCESS_CODE` |
+| 看后端日志 | `npx wrangler tail` |
+| 改了 `wrangler.toml` 或后端代码后更新 | `npx wrangler deploy` |
+
+CORS 只限制「哪些网页能从浏览器调用」，拦不住别人直接请求。真正挡住陌生人的是访问口令，所以口令不要太短，也不要发到公开的地方。本地开发（`.dev.vars` 里没写 `ACCESS_CODE`）不需要口令。
 
 ## 常见问题
 

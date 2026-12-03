@@ -1,0 +1,19 @@
+{
+  "name": "AI 学习搭档",
+  "short_name": "学习搭档",
+  "description": "一个空白的 AI 学习搭档。角色由你自己导入的角色卡决定。",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f3efe6",
+  "theme_color": "#f3efe6",
+  "icons": [
+    {
+      "src": "assets/placeholder.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
