@@ -1,0 +1,13 @@
+# 依赖和本地工具生成的文件，不要提交。
+node_modules/
+.wrangler/
+.dev.vars
+
+# 用户自己的角色卡只留在电脑上。示例卡单独放行。
+*.card.json
+cards/
+!examples/example.card.json
+
+# 系统杂物
+.DS_Store
+*.log

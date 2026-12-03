@@ -1,0 +1,15 @@
+{
+  "name": "kandifu-worker",
+  "private": true,
+  "version": "1.0.0",
+  "description": "学习搭档的后端：替网页保管 xAI 钥匙，并把聊天转给 Grok。",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.54.0"
+  }
+}

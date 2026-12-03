@@ -1,0 +1,1010 @@
+// 页面上的按钮都从这里接上。
+// 数据在 StudyStore，网络在 StudyApi，地址默认值在 config.js。
+
+const MESSAGE_LIMIT = 200;
+
+let state = StudyStore.load();
+let sending = false;
+let editing = null;
+let pendingAvatar = null;
+let studyTab = "plan";
+let toastTimer = 0;
+
+function todayStr(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function clock(ts) {
+  const date = new Date(ts);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  }[ch]));
+}
+
+// 只允许 http/https，避免 javascript: 这类链接。
+function safeUrl(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol === "http:" || url.protocol === "https:") return url.href;
+  } catch {
+    /* 不是合法网址 */
+  }
+  return "";
+}
+
+function sourceLabel(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
+
+// 把模型写的 markdown 链接变成可点的字，其余一律转义，防止脚本注入。
+function renderRich(text) {
+  const pattern = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
+  let html = "";
+  let last = 0;
+  let match = pattern.exec(text);
+  while (match) {
+    html += formatInline(escapeHtml(text.slice(last, match.index)));
+    const href = safeUrl(match[2]);
+    if (href) {
+      html += `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(match[1])}</a>`;
+    } else {
+      html += formatInline(escapeHtml(match[0]));
+    }
+    last = match.index + match[0].length;
+    match = pattern.exec(text);
+  }
+  html += formatInline(escapeHtml(text.slice(last)));
+  return html;
+}
+
+function formatInline(escaped) {
+  return escaped.replace(/\n/g, "<br>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+}
+
+// 回复里的固定标记用来保存记忆和笔记。标记本身不显示在气泡里。
+// 格式要和 worker/persona.js 末尾的说明保持一致。
+function stripTags(raw) {
+  const memories = [];
+  const notes = [];
+  const text = String(raw || "")
+    .replace(/\[\[(memory|note):([\s\S]*?)\]\]/g, (_, kind, body) => {
+      const value = body.trim();
+      if (!value) return "";
+      if (kind === "memory") {
+        memories.push(value.replace(/\s+/g, " "));
+      } else {
+        const parts = value.split("|");
+        const title = (parts.shift() || "笔记").trim() || "笔记";
+        const source = parts.length ? parts.pop().trim() : "";
+        notes.push({ title, body: parts.join("|").trim(), source });
+      }
+      return "";
+    })
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return { text, memories, notes };
+}
+
+// 字还在往外冒时，末尾可能是半个 [[memory: 。先藏起来，避免标签闪一下。
+function visibleStreaming(raw) {
+  const cut = raw.lastIndexOf("[[");
+  if (cut === -1) return raw;
+  if (raw.slice(cut).includes("]]")) return stripTags(raw).text;
+  return stripTags(raw.slice(0, cut)).text;
+}
+
+function persist() {
+  StudyStore.save(state);
+}
+
+function workerBase() {
+  const override = (state.settings.workerUrl || "").trim();
+  const fallback = (window.STUDY_CONFIG && window.STUDY_CONFIG.workerUrl) || "";
+  return (override || fallback).replace(/\/$/, "");
+}
+
+function toast(text) {
+  const el = document.getElementById("toast");
+  el.textContent = text;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
+}
+
+function setStatus(text) {
+  document.getElementById("status").textContent = text;
+}
+
+function showPage(name) {
+  const pages = ["chat", "study", "memory", "settings"];
+  if (!pages.includes(name)) name = "chat";
+  for (const page of pages) {
+    document.getElementById("page-" + page).hidden = page !== name;
+  }
+  document.querySelectorAll("#nav button").forEach((button) => {
+    button.classList.toggle("active", button.dataset.page === name);
+  });
+  if (location.hash !== "#" + name) history.replaceState(null, "", "#" + name);
+  if (name === "chat") scrollMessages(true);
+  if (name === "settings") fillSettings();
+}
+
+function scrollMessages(force) {
+  const box = document.getElementById("messages");
+  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+  if (force || nearBottom) box.scrollTop = box.scrollHeight;
+}
+
+function pushMessage(message) {
+  state.messages.push(message);
+  if (state.messages.length > MESSAGE_LIMIT) {
+    state.messages.splice(0, state.messages.length - MESSAGE_LIMIT);
+  }
+}
+
+function currentCard() {
+  return StudyCard.load();
+}
+
+function greetName() {
+  const card = currentCard();
+  const user = card && card.userName ? card.userName : "";
+  const buddy = card && card.name ? card.name : "学习搭档";
+  return { user, buddy };
+}
+
+function pickGreeting(hour) {
+  const { user, buddy } = greetName();
+  const who = user ? user + "，" : "";
+  if (hour < 5) return `${who}还没睡呀。我是${buddy}。如果眼睛已经酸了，今天就到这儿。`;
+  if (hour < 11) return `${who}早上好。我是${buddy}。今天想先看一小块吗？`;
+  if (hour < 14) return `${who}中午好。我是${buddy}。吃饭了再学，会更清醒一点。`;
+  if (hour < 18) return `${who}下午好。我是${buddy}。今天的计划还剩哪一条？`;
+  if (hour < 23) return `${who}晚上好。我是${buddy}。想说说今天学了什么，还是先休息？`;
+  return `${who}还没睡呀。我是${buddy}。要是还想学，就只看一小段，然后去睡觉。`;
+}
+
+// 打开页面时按本地时间问一声。这是网页自己说的，不请求后端，所以不花钱。
+function ensureGreeting() {
+  const today = todayStr();
+  if (state.lastGreetingDate === today) return;
+  pushMessage({
+    id: crypto.randomUUID(),
+    role: "assistant",
+    content: pickGreeting(new Date().getHours()),
+    createdAt: Date.now(),
+    kind: "greeting",
+    sources: [],
+  });
+  state.lastGreetingDate = today;
+  persist();
+}
+
+function messageNode(message) {
+  const wrap = document.createElement("article");
+  wrap.className = "msg " + (message.role === "user" ? "user" : "assistant");
+  wrap.dataset.id = message.id;
+  if (message.role !== "user") {
+    const img = document.createElement("img");
+    img.className = "avatar-sm";
+    img.src = StudyCard.avatarSrc(currentCard());
+    img.alt = "";
+    wrap.appendChild(img);
+  }
+  const col = document.createElement("div");
+  col.className = "msg-col";
+  const bubble = document.createElement("div");
+  bubble.className = "bubble" + (message.pending ? " pending" : "");
+  bubble.innerHTML = renderRich(message.content || "");
+  col.appendChild(bubble);
+  const time = document.createElement("div");
+  time.className = "time";
+  time.textContent = clock(message.createdAt);
+  col.appendChild(time);
+  if (message.sources && message.sources.length) {
+    const list = document.createElement("div");
+    list.className = "sources";
+    const label = document.createElement("span");
+    label.textContent = "来源";
+    list.appendChild(label);
+    for (const src of message.sources) {
+      const link = document.createElement("a");
+      link.href = src;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = sourceLabel(src);
+      list.appendChild(link);
+    }
+    col.appendChild(list);
+  }
+  wrap.appendChild(col);
+  return wrap;
+}
+
+function renderChat() {
+  const box = document.getElementById("messages");
+  box.replaceChildren();
+  if (!state.messages.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty";
+    empty.textContent = "还没有消息。先打个招呼吧。";
+    box.appendChild(empty);
+    return;
+  }
+  for (const message of state.messages) box.appendChild(messageNode(message));
+  scrollMessages(true);
+}
+
+function updateBubble(id) {
+  const message = state.messages.find((item) => item.id === id);
+  const node = document.querySelector(`[data-id="${id}"] .bubble`);
+  if (!message || !node) {
+    renderChat();
+    return;
+  }
+  node.innerHTML = renderRich(message.content || "");
+  scrollMessages(false);
+}
+
+function buildContext(intent) {
+  const today = todayStr();
+  const openPlans = state.plans.filter((plan) => !plan.done && (plan.scope === "weekly" || plan.date === today));
+  return {
+    now: new Date().toLocaleString("zh-CN", { hour12: false }),
+    intent: intent === "quiz" ? "quiz" : "chat",
+    studiedALot: state.checkins.filter((item) => item.date === today).length >= 4,
+    memories: state.memories.slice(-20).map((item) => item.text),
+    plans: openPlans.map((plan) => (plan.scope === "weekly" ? "本周：" : "今天：") + plan.text),
+    notes: state.notes.slice(-8).map((note) => {
+      const link = note.sources && note.sources.length ? " 来源 " + note.sources.join(" ") : "";
+      return `${note.title}：${note.body}${link}`;
+    }),
+    checkins: state.checkins.slice(-5).map((item) => `${item.date} ${item.summary}`),
+  };
+}
+
+function remember(text) {
+  const clean = text.trim().replace(/\s+/g, " ");
+  if (!clean) return false;
+  if (state.memories.some((item) => item.text === clean)) return false;
+  const now = Date.now();
+  state.memories.push({ id: crypto.randomUUID(), text: clean, createdAt: now, updatedAt: now });
+  return true;
+}
+
+function saveNote(title, body, sources) {
+  const now = Date.now();
+  const cleanTitle = title.trim() || "笔记";
+  const existing = state.notes.find((note) => note.title === cleanTitle);
+  if (existing) {
+    existing.body = body.trim() || existing.body;
+    if (sources.length) existing.sources = sources;
+    existing.updatedAt = now;
+    return;
+  }
+  state.notes.push({
+    id: crypto.randomUUID(),
+    title: cleanTitle,
+    body: body.trim(),
+    sources,
+    createdAt: now,
+    updatedAt: now,
+  });
+}
+
+function applySideEffects(parsed, citations) {
+  let memories = 0;
+  for (const text of parsed.memories) {
+    if (remember(text)) memories += 1;
+  }
+  let notes = 0;
+  for (const note of parsed.notes) {
+    const sources = [];
+    const fromTag = safeUrl(note.source);
+    if (fromTag) sources.push(fromTag);
+    for (const url of citations) {
+      if (!sources.includes(url)) sources.push(url);
+    }
+    saveNote(note.title, note.body, sources);
+    notes += 1;
+  }
+  return { memories, notes };
+}
+
+async function sendUserText(text, intent) {
+  const clean = text.trim();
+  if (!clean || sending) return;
+  sending = true;
+  document.getElementById("send").disabled = true;
+  pushMessage({
+    id: crypto.randomUUID(),
+    role: "user",
+    content: clean,
+    createdAt: Date.now(),
+    sources: [],
+  });
+  const replyId = crypto.randomUUID();
+  pushMessage({
+    id: replyId,
+    role: "assistant",
+    content: "",
+    createdAt: Date.now(),
+    sources: [],
+    pending: true,
+  });
+  renderChat();
+  setStatus("正在回复…");
+
+  const history = state.messages
+    .filter((message) => message.kind !== "error" && message.id !== replyId && message.content.trim())
+    .slice(-16)
+    .map((message) => ({ role: message.role, content: message.content }));
+
+  let raw = "";
+  let citations = [];
+  try {
+    await StudyApi.chat({
+      url: workerBase(),
+      mock: state.settings.mockMode,
+      messages: history,
+      context: buildContext(intent),
+      card: StudyCard.forRequest(currentCard()),
+      onEvent(event) {
+        if (event.type === "delta") {
+          raw += event.text || "";
+          const message = state.messages.find((item) => item.id === replyId);
+          message.content = visibleStreaming(raw);
+          updateBubble(replyId);
+        } else if (event.type === "status" && event.text) {
+          setStatus(event.text);
+        } else if (event.type === "done") {
+          citations = (event.citations || []).map(safeUrl).filter(Boolean);
+        } else if (event.type === "error") {
+          throw new Error(event.error || "回复中断了。");
+        }
+      },
+    });
+    const parsed = stripTags(raw);
+    const message = state.messages.find((item) => item.id === replyId);
+    message.pending = false;
+    message.content = parsed.text || "……我好像没说出来。再说一次？";
+    message.sources = citations;
+    const added = applySideEffects(parsed, citations);
+    persist();
+    // 人在聊天页时，记忆和学习页也要先画好，切过去才看得到新内容。
+    renderChat();
+    renderMemory();
+    renderNotes();
+    if (added.memories && added.notes) toast("已记到记忆里，也整理了一条笔记");
+    else if (added.memories) toast("已记到记忆里");
+    else if (added.notes) toast("已整理成笔记");
+    await refreshStatus();
+  } catch (err) {
+    const message = state.messages.find((item) => item.id === replyId);
+    const partial = visibleStreaming(raw);
+    message.pending = false;
+    message.kind = partial ? undefined : "error";
+    message.content = partial ? `${partial}\n\n（说到这儿断了：${err.message}）` : `哎呀，线断了。${err.message}`;
+    persist();
+    renderChat();
+    setStatus("没连上");
+  } finally {
+    sending = false;
+    document.getElementById("send").disabled = false;
+  }
+}
+
+function renderPlans() {
+  const box = document.getElementById("plan-list");
+  box.replaceChildren();
+  if (!state.plans.length) {
+    box.innerHTML = '<p class="empty">计划还是空的。先定一件今天能做完的小事。</p>';
+    return;
+  }
+  const today = todayStr();
+  for (const plan of state.plans) {
+    const card = document.createElement("article");
+    card.className = "card" + (plan.done ? " done" : "");
+    card.dataset.id = plan.id;
+    const label = plan.scope === "weekly" ? "本周" : plan.date === today ? "今天" : plan.date;
+    card.innerHTML = `
+      <div class="plan-line">
+        <input type="checkbox" ${plan.done ? "checked" : ""} aria-label="完成" />
+        <div>
+          <span class="tag">${escapeHtml(label)}</span>
+          <p>${escapeHtml(plan.text)}</p>
+        </div>
+      </div>
+      <div class="actions"><button type="button" data-action="delete-plan">删除</button></div>`;
+    box.appendChild(card);
+  }
+  if (state.plans.some((plan) => plan.done)) {
+    const clear = document.createElement("button");
+    clear.type = "button";
+    clear.className = "linkish";
+    clear.dataset.action = "clear-done";
+    clear.textContent = "清掉已完成的";
+    box.appendChild(clear);
+  }
+}
+
+function renderCheckins() {
+  const box = document.getElementById("checkin-list");
+  box.replaceChildren();
+  if (!state.checkins.length) {
+    box.innerHTML = '<p class="empty">还没有打卡。学完一件小事，可以记在这里。</p>';
+    return;
+  }
+  const items = [...state.checkins].reverse();
+  for (const item of items) {
+    const card = document.createElement("article");
+    card.className = "card";
+    card.dataset.id = item.id;
+    card.innerHTML = `
+      <div class="card-top"><span class="tag">${escapeHtml(item.date)}</span></div>
+      <p>${escapeHtml(item.summary)}</p>
+      <div class="actions"><button type="button" data-action="delete-checkin">删除</button></div>`;
+    box.appendChild(card);
+  }
+}
+
+function renderNotes() {
+  const box = document.getElementById("note-list");
+  box.replaceChildren();
+  if (!state.notes.length) {
+    box.innerHTML = '<p class="empty">还没有笔记。聊一个知识点后会自动整理，也可以自己写一条。</p>';
+    return;
+  }
+  const items = [...state.notes].reverse();
+  for (const note of items) {
+    const card = document.createElement("article");
+    card.className = "card";
+    card.dataset.id = note.id;
+    if (editing && editing.kind === "note" && editing.id === note.id) {
+      card.innerHTML = `
+        <input data-field="title" maxlength="40" value="${escapeHtml(note.title)}" />
+        <textarea data-field="body" maxlength="1000" rows="3">${escapeHtml(note.body)}</textarea>
+        <div class="actions">
+          <button type="button" data-action="save-note">保存</button>
+          <button type="button" data-action="cancel-edit">取消</button>
+        </div>`;
+    } else {
+      const links = (note.sources || [])
+        .map((src) => `<a href="${escapeHtml(src)}" target="_blank" rel="noopener noreferrer">${escapeHtml(sourceLabel(src))}</a>`)
+        .join(" ");
+      card.innerHTML = `
+        <div class="card-top"><strong>${escapeHtml(note.title)}</strong></div>
+        <p>${escapeHtml(note.body)}</p>
+        ${links ? `<div class="sources"><span>来源</span>${links}</div>` : ""}
+        <div class="actions">
+          <button type="button" data-action="edit-note">修改</button>
+          <button type="button" data-action="delete-note">删除</button>
+        </div>`;
+    }
+    box.appendChild(card);
+  }
+}
+
+function renderMemory() {
+  const box = document.getElementById("memory-list");
+  box.replaceChildren();
+  if (!state.memories.length) {
+    box.innerHTML = '<p class="empty">还没有记忆。聊天里提到的喜好会被记下来，也可以自己加。</p>';
+    return;
+  }
+  const items = [...state.memories].reverse();
+  for (const memory of items) {
+    const card = document.createElement("article");
+    card.className = "card";
+    card.dataset.id = memory.id;
+    if (editing && editing.kind === "memory" && editing.id === memory.id) {
+      card.innerHTML = `
+        <textarea data-field="text" maxlength="200" rows="2">${escapeHtml(memory.text)}</textarea>
+        <div class="actions">
+          <button type="button" data-action="save-memory">保存</button>
+          <button type="button" data-action="cancel-edit">取消</button>
+        </div>`;
+    } else {
+      card.innerHTML = `
+        <p>${escapeHtml(memory.text)}</p>
+        <div class="actions">
+          <button type="button" data-action="edit-memory">修改</button>
+          <button type="button" data-action="delete-memory">删除</button>
+        </div>`;
+    }
+    box.appendChild(card);
+  }
+}
+
+function showStudy(tab) {
+  studyTab = tab;
+  document.querySelectorAll(".seg button").forEach((button) => {
+    button.classList.toggle("active", button.dataset.study === tab);
+  });
+  document.getElementById("panel-plan").hidden = tab !== "plan";
+  document.getElementById("panel-checkin").hidden = tab !== "checkin";
+  document.getElementById("panel-notes").hidden = tab !== "notes";
+}
+
+function applyBuddy() {
+  const card = currentCard();
+  const name = StudyCard.displayName(card);
+  document.getElementById("buddy-name").textContent = name;
+  const sub = document.getElementById("buddy-sub");
+  if (card && card.name) {
+    sub.textContent = card.userName ? "陪伴 " + card.userName + " 学习" : "你的学习搭档";
+    document.title = card.name + " · AI 学习搭档";
+  } else {
+    sub.textContent = "还没有角色卡，现在是中立的学习搭档";
+    document.title = "AI 学习搭档";
+  }
+  const src = StudyCard.avatarSrc(card);
+  document.getElementById("avatar").src = src;
+  document.querySelectorAll(".avatar-sm").forEach((img) => {
+    img.src = src;
+  });
+}
+
+function rewriteTodayGreeting() {
+  const today = todayStr();
+  if (state.lastGreetingDate !== today) {
+    ensureGreeting();
+    return;
+  }
+  const message = [...state.messages].reverse().find((item) => item.kind === "greeting");
+  if (message) message.content = pickGreeting(new Date().getHours());
+  persist();
+  renderChat();
+  applyBuddy();
+}
+
+function fillCardForm() {
+  const card = currentCard();
+  const field = (id, value) => {
+    const el = document.getElementById(id);
+    if (el) el.value = value || "";
+  };
+  field("card-name", card && card.name);
+  field("card-user", card && card.userName);
+  field("card-age", card && card.age);
+  field("card-appearance", card && card.appearance);
+  field("card-personality", card && card.personality);
+  field("card-style", card && card.speakingStyle);
+  field("card-examples", StudyCard.examplesToText(card));
+  field("card-nick-daily", card && card.nicknames.daily);
+  field("card-nick-caring", card && card.nicknames.caring);
+  field("card-nick-teasing", card && card.nicknames.teasing);
+  field("card-nick-comfort", card && card.nicknames.comforting);
+  field("card-support", card && card.emotionalSupport);
+  field("card-study", card && card.studyBuddy);
+  document.getElementById("card-preview").src = StudyCard.avatarSrc(card);
+}
+
+function readCardForm(avatar) {
+  return {
+    version: 1,
+    name: document.getElementById("card-name").value,
+    userName: document.getElementById("card-user").value,
+    age: document.getElementById("card-age").value,
+    appearance: document.getElementById("card-appearance").value,
+    personality: document.getElementById("card-personality").value,
+    speakingStyle: document.getElementById("card-style").value,
+    examples: StudyCard.textToExamples(document.getElementById("card-examples").value),
+    nicknames: {
+      daily: document.getElementById("card-nick-daily").value,
+      caring: document.getElementById("card-nick-caring").value,
+      teasing: document.getElementById("card-nick-teasing").value,
+      comforting: document.getElementById("card-nick-comfort").value,
+    },
+    emotionalSupport: document.getElementById("card-support").value,
+    studyBuddy: document.getElementById("card-study").value,
+    avatar: avatar || "",
+  };
+}
+
+function fillSettings() {
+  const configUrl = (window.STUDY_CONFIG && window.STUDY_CONFIG.workerUrl) || "";
+  document.getElementById("config-url").textContent = configUrl || "（还没写）";
+  document.getElementById("worker-url").value = state.settings.workerUrl || "";
+  document.getElementById("mock-mode").checked = Boolean(state.settings.mockMode);
+  fillCardForm();
+}
+
+async function refreshStatus() {
+  if (state.settings.mockMode) {
+    setStatus("演示模式");
+    return;
+  }
+  const base = workerBase();
+  if (!base) {
+    setStatus("没有地址");
+    return;
+  }
+  try {
+    const health = await StudyApi.health(base);
+    const model = document.getElementById("model-line");
+    model.textContent = health.model ? "后端模型：" + health.model : "";
+    setStatus(health.mock ? "演示模式" : "已连上");
+  } catch {
+    setStatus("没连上");
+  }
+}
+
+function addCheckin(summary) {
+  state.checkins.push({
+    id: crypto.randomUUID(),
+    date: todayStr(),
+    summary,
+    createdAt: Date.now(),
+  });
+  persist();
+  renderCheckins();
+}
+
+function exportData() {
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = `study-buddy-backup-${todayStr()}.json`;
+  link.click();
+  URL.revokeObjectURL(link.href);
+  toast("备份已下载");
+}
+
+function bind() {
+  document.getElementById("nav").addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    editing = null;
+    showPage(button.dataset.page);
+  });
+
+  document.getElementById("composer").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const draft = document.getElementById("draft");
+    const text = draft.value;
+    draft.value = "";
+    draft.style.height = "auto";
+    sendUserText(text, "chat");
+  });
+
+  const draft = document.getElementById("draft");
+  draft.addEventListener("keydown", (event) => {
+    // 中文输入法选词时也会按回车。isComposing 为真时不要发送。
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      document.getElementById("composer").requestSubmit();
+    }
+  });
+  draft.addEventListener("input", () => {
+    draft.style.height = "auto";
+    draft.style.height = Math.min(draft.scrollHeight, 120) + "px";
+  });
+
+  document.querySelector(".seg").addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (button) showStudy(button.dataset.study);
+  });
+
+  document.getElementById("plan-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const text = document.getElementById("plan-text").value.trim();
+    if (!text) return;
+    state.plans.push({
+      id: crypto.randomUUID(),
+      scope: document.getElementById("plan-scope").value === "weekly" ? "weekly" : "daily",
+      text,
+      done: false,
+      date: todayStr(),
+      createdAt: Date.now(),
+    });
+    document.getElementById("plan-text").value = "";
+    persist();
+    renderPlans();
+  });
+
+  document.getElementById("plan-list").addEventListener("change", (event) => {
+    if (event.target.type !== "checkbox") return;
+    const id = event.target.closest("[data-id]").dataset.id;
+    const plan = state.plans.find((item) => item.id === id);
+    if (!plan) return;
+    plan.done = event.target.checked;
+    persist();
+    renderPlans();
+  });
+
+  document.getElementById("plan-list").addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    if (button.dataset.action === "clear-done") {
+      state.plans = state.plans.filter((plan) => !plan.done);
+      persist();
+      renderPlans();
+      return;
+    }
+    if (button.dataset.action === "delete-plan") {
+      const id = button.closest("[data-id]").dataset.id;
+      state.plans = state.plans.filter((plan) => plan.id !== id);
+      persist();
+      renderPlans();
+    }
+  });
+
+  document.getElementById("checkin-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const input = document.getElementById("checkin-text");
+    const summary = input.value.trim();
+    if (!summary) return;
+    addCheckin(summary);
+    input.value = "";
+    toast("打卡记下了");
+  });
+
+  document.getElementById("checkin-tell").addEventListener("click", () => {
+    const input = document.getElementById("checkin-text");
+    const summary = input.value.trim();
+    if (!summary) return;
+    addCheckin(summary);
+    input.value = "";
+    showPage("chat");
+    sendUserText("我来打卡：" + summary, "chat");
+  });
+
+  document.getElementById("checkin-list").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-action='delete-checkin']");
+    if (!button) return;
+    const id = button.closest("[data-id]").dataset.id;
+    state.checkins = state.checkins.filter((item) => item.id !== id);
+    persist();
+    renderCheckins();
+  });
+
+  document.getElementById("note-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const title = document.getElementById("note-title").value;
+    const body = document.getElementById("note-body").value;
+    const source = safeUrl(document.getElementById("note-source").value.trim());
+    saveNote(title, body, source ? [source] : []);
+    event.target.reset();
+    persist();
+    renderNotes();
+  });
+
+  document.getElementById("note-list").addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    const card = button.closest("[data-id]");
+    const id = card && card.dataset.id;
+    if (button.dataset.action === "edit-note") {
+      editing = { kind: "note", id };
+      renderNotes();
+    } else if (button.dataset.action === "cancel-edit") {
+      editing = null;
+      renderNotes();
+    } else if (button.dataset.action === "save-note") {
+      const note = state.notes.find((item) => item.id === id);
+      if (note) {
+        note.title = card.querySelector("[data-field='title']").value.trim() || note.title;
+        note.body = card.querySelector("[data-field='body']").value.trim();
+        note.updatedAt = Date.now();
+        persist();
+      }
+      editing = null;
+      renderNotes();
+    } else if (button.dataset.action === "delete-note") {
+      state.notes = state.notes.filter((item) => item.id !== id);
+      persist();
+      renderNotes();
+    }
+  });
+
+  document.getElementById("quiz").addEventListener("click", () => {
+    if (!state.notes.length) {
+      toast("还没有笔记。先聊一个知识点。");
+      showStudy("notes");
+      return;
+    }
+    showPage("chat");
+    sendUserText("请根据我最近的笔记考我。一次只出一道小题，等我回答再出下一题。现在出第一题。", "quiz");
+  });
+
+  document.getElementById("memory-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const input = document.getElementById("memory-text");
+    if (remember(input.value)) {
+      persist();
+      renderMemory();
+      toast("记住了");
+    } else {
+      toast("这句话已经在了，或是空的");
+    }
+    input.value = "";
+  });
+
+  document.getElementById("memory-list").addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    const card = button.closest("[data-id]");
+    const id = card && card.dataset.id;
+    if (button.dataset.action === "edit-memory") {
+      editing = { kind: "memory", id };
+      renderMemory();
+    } else if (button.dataset.action === "cancel-edit") {
+      editing = null;
+      renderMemory();
+    } else if (button.dataset.action === "save-memory") {
+      const memory = state.memories.find((item) => item.id === id);
+      const text = card.querySelector("[data-field='text']").value.trim();
+      if (memory && text) {
+        memory.text = text;
+        memory.updatedAt = Date.now();
+        persist();
+      }
+      editing = null;
+      renderMemory();
+    } else if (button.dataset.action === "delete-memory") {
+      state.memories = state.memories.filter((item) => item.id !== id);
+      persist();
+      renderMemory();
+    }
+  });
+
+  document.getElementById("card-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const existing = currentCard();
+    const avatar = pendingAvatar !== null ? pendingAvatar : (existing && existing.avatar) || "";
+    try {
+      StudyCard.save(readCardForm(avatar));
+      pendingAvatar = null;
+      rewriteTodayGreeting();
+      fillCardForm();
+      toast("角色卡已保存在这台浏览器");
+    } catch (err) {
+      toast(err.message || "没保存成");
+    }
+  });
+
+  document.getElementById("card-file").addEventListener("change", (event) => {
+    const file = event.target.files && event.target.files[0];
+    event.target.value = "";
+    if (!file) return;
+    if (file.size > 450000) {
+      toast("头像请小于 450KB");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      pendingAvatar = String(reader.result || "");
+      document.getElementById("card-preview").src = pendingAvatar;
+    };
+    reader.readAsDataURL(file);
+  });
+
+  document.getElementById("card-export").addEventListener("click", () => {
+    const card = currentCard();
+    if (!card) {
+      toast("还没有角色卡");
+      return;
+    }
+    const blob = new Blob([JSON.stringify(card, null, 2)], { type: "application/json" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "character.card.json";
+    link.click();
+    URL.revokeObjectURL(link.href);
+    toast("角色卡已下载");
+  });
+
+  document.getElementById("card-import").addEventListener("change", async (event) => {
+    const file = event.target.files && event.target.files[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const card = StudyCard.normalize(JSON.parse(await file.text()));
+      if (!card) throw new Error("这个文件不像角色卡");
+      StudyCard.save(card);
+      pendingAvatar = null;
+      rewriteTodayGreeting();
+      fillCardForm();
+      toast("角色卡已导入");
+    } catch (err) {
+      toast(err.message || "这个角色卡读不了");
+    }
+  });
+
+  document.getElementById("card-remove").addEventListener("click", () => {
+    if (!currentCard()) {
+      toast("现在本来就没有角色卡");
+      return;
+    }
+    const ok = confirm("只删除这台浏览器里的角色卡。聊天、计划和笔记还在。确定吗？");
+    if (!ok) return;
+    StudyCard.remove();
+    pendingAvatar = null;
+    rewriteTodayGreeting();
+    fillCardForm();
+    toast("角色卡已移除");
+  });
+
+  document.getElementById("settings-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    state.settings.workerUrl = document.getElementById("worker-url").value.trim();
+    state.settings.mockMode = document.getElementById("mock-mode").checked;
+    persist();
+    toast("设置已保存");
+    refreshStatus();
+  });
+
+  document.getElementById("reset-url").addEventListener("click", () => {
+    state.settings.workerUrl = "";
+    persist();
+    fillSettings();
+    refreshStatus();
+    toast("已改回文件里的地址");
+  });
+
+  document.getElementById("export-data").addEventListener("click", exportData);
+
+  document.getElementById("import-data").addEventListener("change", async (event) => {
+    const file = event.target.files && event.target.files[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      state = StudyStore.normalize(JSON.parse(await file.text()));
+      persist();
+      editing = null;
+      renderAll();
+      toast("备份已经导入");
+      refreshStatus();
+    } catch (err) {
+      toast(err.message || "这个文件读不了");
+    }
+  });
+
+  document.getElementById("clear-data").addEventListener("click", () => {
+    const ok = confirm("这会删掉这台浏览器里的聊天、记忆、计划和笔记。角色卡和已经导出的文件不受影响。确定吗？");
+    if (!ok) return;
+    state = StudyStore.blank();
+    ensureGreeting();
+    editing = null;
+    renderAll();
+    refreshStatus();
+    toast("已经清空");
+  });
+}
+
+function renderAll() {
+  renderChat();
+  renderPlans();
+  renderCheckins();
+  renderNotes();
+  renderMemory();
+  fillSettings();
+  showStudy(studyTab);
+  applyBuddy();
+}
+
+function boot() {
+  ensureGreeting();
+  bind();
+  renderAll();
+  const hash = location.hash.replace("#", "");
+  showPage(hash || "chat");
+  refreshStatus();
+}
+
+boot();

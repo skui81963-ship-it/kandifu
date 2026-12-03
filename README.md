@@ -1,0 +1,196 @@
+# AI 学习搭档
+
+这是一个空白的学习陪伴网页。打开时它只是一位中立的搭档。你想要什么样的性格、称呼和头像，写在一张**角色卡**里，保存在自己的浏览器中。角色卡不会进这个公开仓库。
+
+![演示模式下的默认学习搭档](docs/mock-chat.png)
+
+## 你先认识三个词
+
+**HTML / CSS / JavaScript**
+网页分三层。`index.html` 是结构。`css/style.css` 是样子。`js/` 里的文件是行为。
+
+**API key（钥匙）**
+谁拿着这把钥匙，谁就能用你的 xAI 账号去问 Grok，费用记在你的账上。钥匙只放在你自己电脑的 `worker/.dev.vars`，或者以后放进 Cloudflare 的 Secret。不要写进网页，不要发到 GitHub。
+
+**角色卡**
+一个 JSON 文件，描述搭档的名字、说话方式和头像。网站只在你这台浏览器里记住它。文件名用 `.card.json` 结尾时，git 会忽略它，避免不小心提交。
+
+## 文件夹地图
+
+| 文件 | 干什么 |
+| --- | --- |
+| `index.html` | 页面结构 |
+| `css/style.css` | 颜色和布局 |
+| `js/config.js` | 默认的后端地址，全站只写在这里 |
+| `js/card.js` | 角色卡的读取、保存和校验 |
+| `js/storage.js` | 聊天、记忆、计划、笔记存在 localStorage |
+| `js/api.js` | 把聊天和角色卡发给后端 |
+| `js/app.js` | 按钮和页面 |
+| `assets/placeholder.svg` | 还没有角色卡时的头像 |
+| `examples/example.card.json` | 一张虚构的示例卡，可以导入试试 |
+| `worker/persona.js` | 固定的安全底线，以及怎样把角色卡拼成提示 |
+| `worker/src/index.js` | 转发到 xAI；没有钥匙时走演示回复 |
+| `worker/wrangler.toml` | 模型名 |
+| `start.bat` | Windows 双击启动 |
+| `start.command` | macOS 双击启动 |
+
+## 在自己电脑上用
+
+这一步就够用。网站和后端都跑在你的电脑上，不必先部署到网上。
+
+1. 安装 [Node.js](https://nodejs.org/) 18 或更新。终端里输入 `node -v`，能看到版本号即可。
+2. 双击启动：
+   - Windows：双击 `start.bat`
+   - macOS：双击 `start.command`（第一次如果系统拦截，到「系统设置 → 隐私与安全性」里允许打开）
+3. 浏览器会打开 <http://127.0.0.1:5500>。页面顶部如果写着「演示模式」，说明现在没有在花 xAI 的钱，回复是写好的示例。
+4. 想让真正的 Grok 回答：到 <https://console.x.ai> 申请一把 API key。在 `worker` 目录把 `.dev.vars.example` 复制成 `.dev.vars`，写成一行：
+
+   ```bash
+   XAI_API_KEY=你的钥匙
+   ```
+
+   `.dev.vars` 已经被 git 忽略。保存后重新双击启动脚本。不要勾选设置里的「演示模式」。
+
+也可以不用双击，自己开两个终端：
+
+```bash
+cd worker
+npm install
+npm test
+npm run dev
+```
+
+另一个终端，在项目根目录：
+
+```bash
+python3 -m http.server 5500
+```
+
+然后打开 <http://127.0.0.1:5500>。不要直接双击 `index.html`。那样浏览器认为来源是 `null`，后端会拒绝。这叫 CORS：网页和接口不在同一个地址时，接口必须明确允许。这里允许你自己电脑上的 `localhost` / `127.0.0.1`，以及以后的 GitHub Pages 地址。
+
+## 角色卡
+
+设置页可以：导入、导出、用表单修改、移除。卡片存在 localStorage，和聊天记录分开。清空聊天记录不会删掉角色卡。
+
+示例卡是虚构角色「小页」，用来看导入后名字和头像会不会换掉。导入 `examples/example.card.json` 即可。
+
+一张卡长这样（头像可以不写，不写就用占位图）：
+
+```json
+{
+  "version": 1,
+  "name": "小页",
+  "userName": "同学",
+  "age": "二十出头",
+  "appearance": "短发，圆框眼镜。",
+  "personality": "温和、有耐心。",
+  "speakingStyle": "口语化，短句。",
+  "examples": [
+    { "situation": "日常", "line": "今天的计划还剩哪一条？" }
+  ],
+  "nicknames": {
+    "daily": "同学",
+    "caring": "朋友",
+    "teasing": "小马虎",
+    "comforting": "伙伴"
+  },
+  "emotionalSupport": "先听，不急着讲道理。",
+  "studyBuddy": "用大白话讲，讲完整理笔记。",
+  "avatar": "data:image/svg+xml;base64,...."
+}
+```
+
+| 字段 | 意思 |
+| --- | --- |
+| `name` | 搭档的名字 |
+| `userName` | 你的名字。不填就称呼「你」 |
+| `age` | 年龄或阶段，自由填写 |
+| `appearance` | 外表描述 |
+| `personality` | 性格 |
+| `speakingStyle` | 说话方式 |
+| `examples` | 例句。`situation` 是场合，`line` 是句子 |
+| `nicknames.daily` | 平时怎么叫你 |
+| `nicknames.caring` | 关心时 |
+| `nicknames.teasing` | 捉弄或提醒迷糊时 |
+| `nicknames.comforting` | 安慰时 |
+| `emotionalSupport` | 你希望对方怎样陪你度过难过的时候 |
+| `studyBuddy` | 怎样讲题、怎样督促 |
+| `avatar` | 可选。`data:image/...;base64,...`，建议小于 450KB |
+
+每次聊天，网页把卡片里的**文字**发给后端（不发送头像）。后端把它拼进提示，并始终加上一段不能被卡片关掉的安全底线：不要劝人疏远现实中的朋友家人；如果出现自伤或严重危机的迹象，要认真建议联系身边信任的人、专业帮助，或拨打全国心理援助热线 **12356**。
+
+你自己的卡片请放在电脑别处，或放在项目里但使用 `.card.json` 结尾。`cards/` 目录和所有 `*.card.json` 都被忽略，只有 `examples/example.card.json` 这张示例会进入仓库。
+
+## 页面上有什么
+
+- **聊天**：按你电脑的时间问好。这句话是网页自己说的，不请求后端。Enter 发送，Shift+Enter 换行。
+- **学习**：今天或本周的计划、打卡、笔记。「考考我」根据最近笔记出一道小题。
+- **记忆**：对话里值得记住的事会出现在这里，也可以手改。
+- **设置**：角色卡、后端地址、演示模式、导出和导入学习数据。
+
+讲解时，回复末尾可能有程序标记，页面会藏起来并保存：
+
+```text
+[[memory:一句话]]
+[[note:标题|要点|https://来源]]
+```
+
+想改标记的写法，要同时改 `worker/persona.js` 里的说明和 `js/app.js` 里的 `stripTags`。
+
+## 模型
+
+2026 年 12 月的 [xAI 文档](https://docs.x.ai/developers/models)里，旗舰模型是 `grok-4.7`。联网搜索在 [Responses API](https://docs.x.ai/developers/tools/web-search)：`https://api.x.ai/v1/responses`，工具是 `web_search`。旧的 `/v1/chat/completions` 已不再提供联网搜索，所以这里不用它。模型名在 `worker/wrangler.toml` 的 `XAI_MODEL`。
+
+## 可选：以后放到网上
+
+本地用顺了，才需要这一步。
+
+1. 注册 [Cloudflare](https://dash.cloudflare.com/)。
+2. 在 `worker` 目录：
+
+   ```bash
+   npx wrangler login
+   npx wrangler secret put XAI_API_KEY
+   npx wrangler deploy
+   ```
+
+   记下它打印的 `https://....workers.dev` 地址。
+3. 把这个地址写进 `js/config.js` 的 `workerUrl`，提交并推送。设置页里填的地址会盖过文件，只对这台浏览器生效。
+4. GitHub 仓库 Settings → Pages，Branch 选 `main`，文件夹选 `/ (root)`。
+5. 打开 `https://skui81963-ship-it.github.io/kandifu/`。
+
+如果 GitHub 用户名改了，Pages 的来源也会变。那时要改 `worker/src/index.js` 里的 `PAGES_ORIGIN`，再重新部署。
+
+CORS 只限制哪些网页能从浏览器调用。知道 Worker 网址的人仍可以直接请求它、消耗额度。没有登录。不要把网址发到公开论坛。
+
+## 常见问题
+
+**顶部是「没连上」**
+启动脚本或 `npm run dev` 是否还开着？地址是不是 `http://127.0.0.1:8787`？
+
+**控制台里出现 CORS**
+不要双击 html 文件。用启动脚本，或 `python3 -m http.server 5500`。
+
+**回复像背稿**
+那是演示模式。放上 `.dev.vars` 里的钥匙，并关掉设置里的演示模式，才会按角色卡请 Grok 回答。
+
+**角色卡导入后名字没变**
+看设置页的名字有没有填上，再回到聊天。头像太大（超过约 450KB）时，浏览器可能存不下。
+
+## 以后想做、这一版不做
+
+- 语音聊天
+- 到点推送提醒（这一版只在打开页面时问好）
+- 搭档主动发消息
+- 把记忆同步到云端
+- 换成别的模型供应商
+
+## 建议的阅读顺序
+
+1. `index.html`
+2. `css/style.css` 最上面的颜色
+3. `js/config.js`
+4. `js/card.js`
+5. `js/app.js` 最后的 `boot()`
+6. `worker/persona.js`
+7. `worker/src/index.js`

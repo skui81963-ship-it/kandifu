@@ -1,0 +1,358 @@
+// 学习搭档的后端入口。
+// 浏览器把聊天和角色卡发到这里。钥匙只在服务器上，用来问 xAI。
+// 没有钥匙时自动走演示模式，方便在自己电脑上看界面。
+
+import { buildSystemPrompt, normalizeCard } from "../persona.js";
+
+const PAGES_ORIGIN = "https://skui81963-ship-it.github.io";
+const LOCALHOST = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+
+// 浏览器发来的 Origin 必须是 GitHub Pages 或自己的电脑。
+// 注意：这只能拦住「别的网页」，拦不住别人直接用 curl 调用。
+function isAllowedOrigin(origin) {
+  return origin === PAGES_ORIGIN || LOCALHOST.test(origin);
+}
+
+function corsHeaders(origin) {
+  const headers = {
+    Vary: "Origin",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Max-Age": "86400",
+  };
+  if (origin && isAllowedOrigin(origin)) {
+    headers["Access-Control-Allow-Origin"] = origin;
+  }
+  return headers;
+}
+
+function json(body, status, origin) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      ...corsHeaders(origin),
+    },
+  });
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function safeDetail(text, key) {
+  let detail = String(text || "").slice(0, 300);
+  if (key) detail = detail.split(key).join("[已隐藏]");
+  return detail;
+}
+
+// 只留下用户和搭档的话。前端如果偷偷塞一条 system，这里丢掉。
+// 人设由「固定安全底线 + 用户自己的角色卡」组成，不由一条外来的 system 决定。
+function sanitizeMessages(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const message of list.slice(-20)) {
+    if (!message || (message.role !== "user" && message.role !== "assistant")) continue;
+    const content = String(message.content || "").slice(0, 4000).trim();
+    if (!content) continue;
+    out.push({ role: message.role, content });
+  }
+  return out;
+}
+
+function normalizeContext(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return value;
+}
+
+function mockNames(payload) {
+  const card = normalizeCard(payload.card || (payload.context && payload.context.card));
+  return {
+    name: (card && card.name) || "学习搭档",
+    user: (card && card.userName) || "你",
+  };
+}
+
+// 演示回复。没有真钥匙时，界面仍然能走完聊天、记忆和笔记。
+// 如果请求里带了角色卡，演示回复会用卡上的名字，方便检查导入是否生效。
+export function buildMockReply(payload) {
+  const messages = Array.isArray(payload.messages) ? payload.messages : [];
+  const last = [...messages].reverse().find((message) => message.role === "user");
+  const text = String(last?.content || "").trim();
+  const intent = payload.context && payload.context.intent;
+  const { name, user } = mockNames(payload);
+  const hello = user === "你" ? "你好" : user;
+
+  if (intent === "quiz") {
+    return `${hello}，小测验开始，一次只问一题。\n\n第一题：HTML 和 CSS，谁负责内容，谁负责打扮？用你自己的话说。\n\n答完我再出下一题，先别翻笔记。`;
+  }
+  if (/不想活|自杀|自伤|伤害自己/.test(text)) {
+    return "我在，先不开玩笑。\n\n我听到了。你愿意说多少都可以，我不急着讲道理。\n\n这种感觉如果很重，请现在就联系身边信任的人，也可以拨打全国心理援助热线 12356。他们是真人，能接住你。\n\n你现在安全吗？";
+  }
+  if (/难过|伤心|崩溃|难受|想哭/.test(text)) {
+    return "我在。先不开玩笑。\n\n你不用马上变好。想说就说，想安静也行。\n\n等你缓一点，再告诉我：想一起想办法，还是先聊点别的？";
+  }
+  if (/bug|报错|分号/.test(text)) {
+    return "先别急，我们一行一行看。\n\n先看报错里的文件名和行号。很多时候，是上一句没写完。把报错原文贴过来。";
+  }
+  if (/早安|早上好/.test(text)) {
+    return `${hello}，早上好。我是${name}。吃早饭了没？吃完我们再看一小块。`;
+  }
+  if (/我喜欢|我的爱好|记住我/.test(text)) {
+    const fact = text.replace(/\s+/g, " ").slice(0, 40);
+    return `记下了。\n\n[[memory:${fact}]]`;
+  }
+  if (/什么是|讲讲|怎么|HTML|CSS|JavaScript|网页/.test(text)) {
+    return [
+      `${hello}，我是${name}。我们用一家小店来理解。`,
+      "",
+      "HTML 是货架和商品，负责「这里有什么」。CSS 是装修和灯光，负责「好不好看」。JavaScript 是店员，负责「你一按它就动」。",
+      "",
+      "先问一个小问题：这个聊天框，你觉得更像货架、装修，还是店员？",
+      "",
+      "想对照原文可以看 [MDN 网页入门](https://developer.mozilla.org/zh-CN/docs/Learn)。",
+      "",
+      "[[note:前端三件套|HTML 管结构，CSS 管样子，JavaScript 管行为。小店：货架、装修、店员。|https://developer.mozilla.org/zh-CN/docs/Learn]]",
+    ].join("\n");
+  }
+  return `${hello}，我是${name}。今天想学一点，还是先聊聊？`;
+}
+
+function citationsIn(text) {
+  const found = [];
+  const pattern = /https?:\/\/[^\s)\]]+/g;
+  let match = pattern.exec(text);
+  while (match) {
+    const url = match[0].replace(/[，。]+$/g, "");
+    if (!found.includes(url)) found.push(url);
+    match = pattern.exec(text);
+  }
+  return found;
+}
+
+function chunkText(text, size) {
+  const chars = Array.from(text);
+  const chunks = [];
+  for (let i = 0; i < chars.length; i += size) {
+    chunks.push(chars.slice(i, i + size).join(""));
+  }
+  return chunks.length ? chunks : [""];
+}
+
+function sseResponse(origin, run) {
+  const stream = new ReadableStream({
+    async start(controller) {
+      const encoder = new TextEncoder();
+      const send = (obj) => {
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
+      };
+      try {
+        await run(send);
+      } catch (err) {
+        const message = err && err.message ? err.message : "回复中断了。";
+        send({ type: "error", error: message });
+      } finally {
+        controller.close();
+      }
+    },
+  });
+  return new Response(stream, {
+    headers: {
+      ...corsHeaders(origin),
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache",
+    },
+  });
+}
+
+async function streamMock(payload, env, send) {
+  const reply = buildMockReply(payload);
+  const delay = Number(env.MOCK_DELAY_MS ?? 16);
+  for (const piece of chunkText(reply, 8)) {
+    send({ type: "delta", text: piece });
+    if (delay > 0) await sleep(delay);
+  }
+  send({ type: "done", citations: citationsIn(reply) });
+}
+
+function extractCitations(response) {
+  const urls = [];
+  const push = (value) => {
+    if (typeof value === "string" && /^https?:\/\//.test(value) && !urls.includes(value)) {
+      urls.push(value);
+    }
+  };
+  const citations = response && response.citations;
+  if (Array.isArray(citations)) {
+    for (const item of citations) {
+      if (typeof item === "string") push(item);
+      else if (item && typeof item.url === "string") push(item.url);
+    }
+  }
+  const output = response && response.output;
+  if (Array.isArray(output)) {
+    for (const item of output) {
+      if (!Array.isArray(item.content)) continue;
+      for (const part of item.content) {
+        if (!Array.isArray(part.annotations)) continue;
+        for (const note of part.annotations) {
+          push(note && (note.url || note.uri));
+        }
+      }
+    }
+  }
+  return urls;
+}
+
+async function handleFrame(frame, send, setCitations) {
+  const data = frame
+    .split("\n")
+    .filter((line) => line.startsWith("data:"))
+    .map((line) => line.slice(5).trim())
+    .join("");
+  if (!data || data === "[DONE]") return;
+  let event;
+  try {
+    event = JSON.parse(data);
+  } catch {
+    return;
+  }
+  // 只把说出口的字送回去。思考过程不展示。
+  if (event.type === "response.output_text.delta" && event.delta) {
+    send({ type: "delta", text: String(event.delta) });
+    return;
+  }
+  if (event.type === "response.output_item.added") {
+    const kind = String((event.item && event.item.type) || "");
+    if (kind.includes("search")) send({ type: "status", text: "正在查资料…" });
+    return;
+  }
+  if (event.type === "response.completed") {
+    setCitations(extractCitations(event.response));
+    return;
+  }
+  if (event.type === "error" || event.error) {
+    const message = (event.error && event.error.message) || event.message || "xAI 返回了错误";
+    throw new Error(message);
+  }
+}
+
+async function relayUpstream(upstream, send) {
+  const reader = upstream.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let citations = [];
+  const setCitations = (next) => {
+    citations = next;
+  };
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true }).replace(/\r/g, "");
+    const frames = buffer.split("\n\n");
+    buffer = frames.pop() || "";
+    for (const frame of frames) {
+      await handleFrame(frame, send, setCitations);
+    }
+  }
+  if (buffer.trim()) await handleFrame(buffer, send, setCitations);
+  send({ type: "done", citations });
+}
+
+// 先连上 xAI，确认没有报错，再开始往浏览器里推字。
+// 这样钥匙失效时，网页能拿到明确的 JSON 错误，而不是一条半截的流。
+async function openLive(messages, context, env, origin) {
+  const body = {
+    model: env.XAI_MODEL || "grok-4.7",
+    // 不把聊天存到 xAI 的服务器上。记录只留在用户自己的浏览器里。
+    store: false,
+    stream: true,
+    reasoning: { effort: env.XAI_REASONING || "low" },
+    tools: [
+      {
+        type: "web_search",
+        user_location: {
+          type: "approximate",
+          country: "CN",
+          timezone: "Asia/Shanghai",
+        },
+      },
+    ],
+    input: [{ role: "system", content: buildSystemPrompt(context) }, ...messages],
+  };
+
+  let upstream;
+  try {
+    upstream = await fetch("https://api.x.ai/v1/responses", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${env.XAI_API_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    return json({ error: "联系 xAI 失败了。等一下再试。" }, 502, origin);
+  }
+
+  if (!upstream.ok) {
+    const detail = safeDetail(await upstream.text(), env.XAI_API_KEY);
+    return json({ error: "暂时联系不上 xAI。", detail }, 502, origin);
+  }
+  return sseResponse(origin, (send) => relayUpstream(upstream, send));
+}
+
+async function handleChat(request, env, origin) {
+  let payload;
+  try {
+    const raw = await request.text();
+    if (raw.length > 200000) return json({ error: "一次说得太长了。" }, 413, origin);
+    payload = raw ? JSON.parse(raw) : {};
+  } catch {
+    return json({ error: "我没看懂这包数据。" }, 400, origin);
+  }
+
+  const messages = sanitizeMessages(payload.messages);
+  if (!messages.length) return json({ error: "你还没说话。" }, 400, origin);
+  const context = normalizeContext(payload.context);
+  // 角色卡里的头像不会进提示词。normalizeCard 会丢掉图片。
+  context.card = normalizeCard(payload.card || context.card);
+  // 请求里 mock: true，或者服务器上根本没有钥匙，都走演示回复。
+  const useMock = payload.mock === true || !env.XAI_API_KEY;
+  if (useMock) {
+    return sseResponse(origin, (send) => streamMock({ messages, context, card: context.card }, env, send));
+  }
+  return openLive(messages, context, env, origin);
+}
+
+export default {
+  async fetch(request, env) {
+    const origin = request.headers.get("Origin");
+    // 没有 Origin 的请求（例如你自己用 curl）放行，方便本地检查。
+    // 浏览器的跨站请求一定会带 Origin。
+    if (origin && !isAllowedOrigin(origin)) {
+      return json({ error: "这个网页来源不被允许。" }, 403, origin);
+    }
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: corsHeaders(origin) });
+    }
+
+    const url = new URL(request.url);
+    if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/api/health")) {
+      return json(
+        {
+          ok: true,
+          name: "study-buddy",
+          mock: !env.XAI_API_KEY,
+          model: env.XAI_MODEL || "grok-4.7",
+        },
+        200,
+        origin,
+      );
+    }
+    if (request.method === "POST" && url.pathname === "/api/chat") {
+      return handleChat(request, env, origin);
+    }
+    return json({ error: "没有这个地址。" }, 404, origin);
+  },
+};

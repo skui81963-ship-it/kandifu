@@ -1,0 +1,67 @@
+// 浏览器自带的小抽屉：localStorage。
+// 聊天、记忆、计划、打卡、笔记都放在这里。关掉页面还在。
+// 换浏览器、换电脑、或清掉网站数据，抽屉就空了，所以设置页可以导出 JSON 备份。
+
+const StudyStore = (() => {
+  const KEY = "studybuddy.v1";
+
+  function blank() {
+    return {
+      version: 1,
+      settings: {
+        // 空字符串的意思是：用 js/config.js 里的地址。
+        workerUrl: "",
+        mockMode: false,
+      },
+      memories: [],
+      plans: [],
+      checkins: [],
+      notes: [],
+      messages: [],
+      lastGreetingDate: "",
+    };
+  }
+
+  function asArray(value) {
+    return Array.isArray(value) ? value : [];
+  }
+
+  // 读备份或读抽屉时都走这里，免得缺字段把页面弄崩。
+  function normalize(data) {
+    if (!data || typeof data !== "object" || data.version !== 1) {
+      throw new Error("这不是学习搭档的备份（需要 version 为 1）。");
+    }
+    const settings = data.settings && typeof data.settings === "object" ? data.settings : {};
+    return {
+      version: 1,
+      settings: {
+        workerUrl: typeof settings.workerUrl === "string" ? settings.workerUrl : "",
+        mockMode: Boolean(settings.mockMode),
+      },
+      memories: asArray(data.memories),
+      plans: asArray(data.plans),
+      checkins: asArray(data.checkins),
+      notes: asArray(data.notes),
+      messages: asArray(data.messages),
+      lastGreetingDate: typeof data.lastGreetingDate === "string" ? data.lastGreetingDate : "",
+    };
+  }
+
+  function load() {
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (!raw) return blank();
+      return normalize(JSON.parse(raw));
+    } catch (err) {
+      // 抽屉里的字坏了，就从空白开始，避免整个页面打不开。
+      console.warn("本地数据读不出来，先用空白数据。", err);
+      return blank();
+    }
+  }
+
+  function save(data) {
+    localStorage.setItem(KEY, JSON.stringify(data));
+  }
+
+  return { KEY, blank, normalize, load, save };
+})();

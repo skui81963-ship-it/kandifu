@@ -1,0 +1,15 @@
+# 学习搭档的后端配置。项目名沿用仓库名，方便和 GitHub 仓库对上。
+# 部署：在 worker 目录执行 npx wrangler deploy
+# 钥匙不要写在这个文件里。用下面这条命令放进 Cloudflare 的 Secret：
+#   npx wrangler secret put XAI_API_KEY
+
+name = "kandifu"
+main = "src/index.js"
+compatibility_date = "2025-04-01"
+
+[vars]
+# 2026-12 的 xAI 文档：当前旗舰模型是 grok-4.7。
+# 联网搜索只在 Responses API（/v1/responses）上，旧的 chat/completions 不再提供。
+XAI_MODEL = "grok-4.7"
+# low 让聊天更快。想让讲解更慢、更仔细，可以改成 medium。
+XAI_REASONING = "low"
