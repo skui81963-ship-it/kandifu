@@ -3,6 +3,10 @@
 # 钥匙和口令不要写在这个文件里。用下面这两条命令放进 Cloudflare 的 Secret：
 #   npx wrangler secret put XAI_API_KEY
 #   npx wrangler secret put ACCESS_CODE
+# 语音（/api/tts）的钥匙和音色 id 也只放 Secret，不要写进仓库：
+#   npx wrangler secret put FISH_API_KEY
+#   npx wrangler secret put FISH_VOICE_ID
+# 用火山的豆包声音复刻时，改 TTS_PROVIDER 为 "volc"，并设置 VOLC_API_KEY、VOLC_SPEAKER_ID。
 
 # 后端名字。部署后网址是 https://kandifu-worker.你的子域名.workers.dev
 name = "kandifu-worker"
@@ -20,3 +24,6 @@ XAI_REASONING = "low"
 #   "http://127.0.0.1:5500,http://localhost:5500,https://你的项目名.pages.dev"
 # 改完要重新运行 npx wrangler deploy 才生效。
 ALLOWED_ORIGINS = "http://127.0.0.1:5500,http://localhost:5500,https://kandifu.pages.dev,https://main.kandifu.pages.dev"
+
+# 语音供应商：fish（默认）或 volc。可选 TTS_MODEL（Fish 默认 s3-pro）、TTS_MAX_CHARS（默认 300）。
+TTS_PROVIDER = "fish"
