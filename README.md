@@ -26,14 +26,14 @@
 | `js/storage.js` | 聊天、记忆、计划、笔记存在 localStorage |
 | `js/api.js` | 把聊天和角色卡发给后端 |
 | `js/app.js` | 按钮和页面 |
-| `js/tts.js` | 回复旁的小喇叭和「自动朗读」开关；后端没开语音时改用浏览器朗读 |
+| `js/tts.js` | 回复旁的小喇叭和「自动朗读」开关；后端没开语音时改用浏览器朗读；总开关关掉时隐藏这些控件 |
 | `assets/placeholder.svg` | 还没有角色卡时的头像 |
 | `examples/example.card.json` | 一张虚构的示例卡，可以导入试试 |
 | `worker/persona.js` | 固定的安全底线，以及怎样把角色卡拼成提示 |
 | `js/fitness.js`、`css/fitness.css` | 「练」按钮和健身记录面板（每天数据、运动列表、补记）；聊天里的 `[[workout:…]]` 标记也在这里处理 |
 | `worker/fitness.js` | `/api/health-data`（快捷指令上传）和 `/api/fitness*`（网页读写）、聊天时的运动摘要。数据存在 D1 |
 | `docs/fitness-shortcut-guide.md` | 一步步教你在 iPhone 上做把 Apple Watch 数据寄过来的快捷指令 |
-| `worker/tts.js` | `/api/tts` 语音合成（Fish，火山备选）。钥匙 `FISH_API_KEY` 和音色 `FISH_VOICE_ID` 只放 Secret |
+| `worker/tts.js` | `/api/tts` 语音合成（Fish，火山备选）。钥匙 `FISH_API_KEY` 和音色 `FISH_VOICE_ID` 只放 Secret。总开关 `TTS_ENABLED` 在 `wrangler.toml` |
 | `js/cloud.js` | 第二版：通知、提醒、收件箱、云端人设 |
 | `sw.js` | 第二版：收到推送时弹通知（Service Worker） |
 | `worker/src/index.js` | 转发到 xAI；没有钥匙时走演示回复；每分钟的定时任务入口 |
@@ -232,6 +232,8 @@ npx wrangler secret put ACCESS_CODE   # 粘贴你编的口令
 | 改了 `wrangler.toml` 或后端代码后更新 | `npx wrangler deploy` |
 
 CORS 只限制「哪些网页能从浏览器调用」，拦不住别人直接请求。真正挡住陌生人的是访问口令，所以口令不要太短，也不要发到公开的地方。本地开发（`.dev.vars` 里没写 `ACCESS_CODE`）不需要口令。
+
+语音可以先暂停、以后再开：在 `worker/wrangler.toml` 把 `TTS_ENABLED` 改成 `"false"`，再 `npx wrangler deploy`。关掉以后 `/api/tts` 不会调用 Fish（也就不会产生费用），网页会藏起小喇叭和「自动朗读」。Secret（`FISH_API_KEY`、`FISH_VOICE_ID`）和 Fish 上的音色都保留。要重新打开：把 `TTS_ENABLED` 改回 `"true"`，在 `worker` 目录再运行一次 `npx wrangler deploy`。
 
 ## 健身记录（Apple Watch 数据）
 

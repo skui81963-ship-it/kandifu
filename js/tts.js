@@ -1,5 +1,6 @@
 // 朗读：每条回复旁边一个小喇叭，点一下用她的声音念出来。
 // 后端的 /api/tts 没开通（503 tts_unconfigured）时，改用浏览器自带的朗读；浏览器也没有就把喇叭藏起来。
+// 后端暂停语音（health.ttsDisabled，或 503 {disabled:true}）时，隐藏喇叭和「自动朗读」，不改用浏览器朗读，也不报错。
 // 「自动朗读」开关在设置里，默认关，只存在这台浏览器的 localStorage，不进备份。
 // 整个文件不改动别的 js：靠观察聊天区（#messages）给回复加按钮，用 app.js 里已有的
 // workerBase()、accessCode()、toast()（缺了就用后备写法）。
@@ -102,6 +103,11 @@
     modePromise = fetch(url + "/api/health")
       .then((r) => (r.ok ? r.json() : null))
       .then((info) => {
+        // 总开关关掉时隐藏朗读，不要退回浏览器自带的声音。
+        if (info && info.ttsDisabled === true) {
+          mode = "none";
+          return mode;
+        }
         // 老版后端没有 tts 这个字段，当作没开通。
         mode = info && info.tts === true ? "server" : fallback;
         return mode;
@@ -135,6 +141,13 @@
       return URL.createObjectURL(blob);
     }
     const body = await response.json().catch(() => ({}));
+    if (response.status === 503 && (body.disabled === true || body.code === "tts_disabled")) {
+      const err = new Error("tts disabled");
+      err.disabled = true;
+      err.code = "tts_disabled";
+      err.status = 503;
+      throw err;
+    }
     if (response.status === 503 && body.code === "tts_unconfigured") throw new Unconfigured();
     const err = new Error(body.error || "tts " + response.status);
     err.status = response.status;
@@ -209,6 +222,7 @@
         try {
           url = await next;
         } catch (err) {
+          if (err && (err.disabled || err.code === "tts_disabled")) throw err;
           if (err instanceof Unconfigured && browserSpeechOk()) {
             mode = "browser";
             useBrowser = true;
@@ -242,6 +256,11 @@
   }
 
   function report(err) {
+    if (err && (err.disabled || err.code === "tts_disabled")) {
+      mode = "none";
+      refreshButtons();
+      return;
+    }
     if (err instanceof Unconfigured) {
       mode = "none";
       refreshButtons();
@@ -298,6 +317,7 @@
       ".tts-btn[data-state=playing]{color:#b3402a}",
       ".bubble.pending + .time .tts-btn{display:none}",
       "body.tts-none .tts-btn{display:none}",
+      "body.tts-none .tts-auto-setting{display:none}",
       ".tts-spin{animation:tts-rot 1s linear infinite}",
       "@keyframes tts-rot{to{transform:rotate(360deg)}}",
       "@media (prefers-reduced-motion:reduce){.tts-spin{animation:none}}",
@@ -340,7 +360,7 @@
         streaming.add(id);
       } else if (streaming.has(id)) {
         streaming.delete(id);
-        if (autoOn()) {
+        if (autoOn() && mode !== "none") {
           const button = article.querySelector(".tts-btn");
           const bubble = article.querySelector(".bubble");
           if (button && bubble && bubble.textContent.trim()) {
@@ -355,7 +375,7 @@
     const form = document.getElementById("settings-form");
     if (!form || document.getElementById("auto-speak")) return;
     const label = document.createElement("label");
-    label.className = "checkline";
+    label.className = "checkline tts-auto-setting";
     const input = document.createElement("input");
     input.type = "checkbox";
     input.id = "auto-speak";
