@@ -8,3 +8,8 @@
 # 语音（/api/tts）。音色 id 和钥匙一样，不要提交。
 # FISH_API_KEY=
 # FISH_VOICE_ID=
+#
+# 第二版（提醒、早安晚安、主动消息）本地测试用：
+# PERSONA_KEY=32 字节随机数的 base64（加密云端人设用）
+# VAPID_PRIVATE_KEY=推送私钥（和 wrangler.toml 里的 VAPID_PUBLIC_KEY 成对）
+# DEV_TICK=1   打开 /api/dev/tick（模拟时间跑定时任务）。只在本机用，线上千万不要设。

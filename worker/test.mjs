@@ -318,6 +318,27 @@ await check("codeMatches 对长度不同、空值都不会出错", async () => {
   assert.equal(await codeMatches("口令", "口令"), true);
 });
 
+await check("第二版：线上没有 DEV_TICK 时，测试接口 /api/dev/* 一律 404", async () => {
+  const env = { ACCESS_CODE: "c0de", DB: {}, PERSONA_KEY: "x" };
+  for (const path of ["/api/dev/tick", "/api/dev/state"]) {
+    const req = new Request("https://worker.test" + path, { method: "POST", headers: { "X-Access-Code": "c0de" } });
+    const res = await worker.fetch(req, env, { waitUntil() {} });
+    assert.equal(res.status, 404, path);
+  }
+});
+
+await check("第二版：没有数据库时健康检查说明 cloud 为 false，新接口回 503", async () => {
+  const health = await (await worker.fetch(request("/api/health"), {})).json();
+  assert.equal(health.cloud, false);
+  assert.equal(health.push, false);
+  const res = await worker.fetch(request("/api/reminders"), {}, { waitUntil() {} });
+  assert.equal(res.status, 503);
+});
+
+await check("第二版：有定时任务入口 scheduled()", async () => {
+  assert.equal(typeof worker.scheduled, "function");
+});
+
 if (failed) {
   console.error("\n" + failed + " 项没过");
   process.exit(1);
