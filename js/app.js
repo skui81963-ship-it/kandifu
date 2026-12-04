@@ -186,7 +186,10 @@ function setSheet(open, options) {
 }
 
 // ---------- 手机：软键盘 ----------
-// 键盘占了多少高度写进 --kb；超过 80px 就给 .app 加 kb-open（收起底栏、压矮立绘）。
+// 只在键盘盖在页面上（innerHeight - visualViewport.height > 80）时写 --kb。
+// iOS 若用 resizes-content，视口已经变矮，差接近 0，这时 --kb 必须保持 0，避免和变矮的视口叠两次。
+// 输入框聚焦且 innerHeight 本身变矮时，仍然加上 kb-open（收起底栏、压矮立绘），但不写 --kb。
+let keyboardBaseHeight = 0;
 function updateKeyboard() {
   const app = document.querySelector(".app");
   const vv = window.visualViewport;
@@ -195,9 +198,19 @@ function updateKeyboard() {
     app.style.removeProperty("--kb");
     return;
   }
-  const kb = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
-  const open = kb > 80;
-  app.style.setProperty("--kb", kb + "px");
+  const overlayGap = window.innerHeight - vv.height;
+  const overlay = overlayGap > 80;
+  if (overlay) {
+    const kb = Math.max(0, Math.round(overlayGap - vv.offsetTop));
+    app.style.setProperty("--kb", kb + "px");
+  } else {
+    app.style.setProperty("--kb", "0px");
+  }
+  const draft = document.getElementById("draft");
+  const focused = !!(draft && document.activeElement === draft);
+  if (!focused || !keyboardBaseHeight) keyboardBaseHeight = window.innerHeight;
+  const contentResize = focused && (keyboardBaseHeight - window.innerHeight > 80);
+  const open = overlay || contentResize;
   const was = app.classList.contains("kb-open");
   app.classList.toggle("kb-open", open);
   if (open !== was && currentPage === "chat") requestAnimationFrame(() => scrollMessages(true));

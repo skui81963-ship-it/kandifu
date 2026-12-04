@@ -1033,7 +1033,7 @@ code {
     background: linear-gradient(rgba(140, 98, 57, 0.32), rgba(140, 98, 57, 0.32)) center / 36px 4px no-repeat;
   }
   #page-chat .messages {
-    padding: 4px 14px 8px;
+    padding: 12px 14px 8px;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
   }
@@ -1071,9 +1071,10 @@ code {
   .app.kb-open { padding-bottom: var(--kb); }
   .app.kb-open nav { display: none; }
   .app.kb-open[data-page="chat"] .cg-stage {
-    flex: 0 0 22%;
+    flex: 0 0 auto;
+    /* 与顶栏 padding-top: max(14px, sat + 8px) + 按钮 44px 对齐，再留出卡片上盖 18px */
+    min-height: calc(max(14px, var(--sat) + 8px) + 44px + 18px);
     max-height: 140px;
-    min-height: 0;
   }
 
   /* ---------- 计划表：从底部滑出的抽屉（电脑版仍在右上角） ---------- */
@@ -1207,6 +1208,11 @@ code {
   .plan-mini-form .btn { flex: none; width: 44px; height: 44px; padding: 0; font-size: 1.2rem; }
   .sheet-only { display: inline-flex; align-items: center; justify-content: center; flex: none; height: 44px; margin-top: 8px; }
 
+  /* 学习 / 记忆 / 设置：滚动到底时，最后一张卡片完整停在底栏上方 */
+  .app #page-study,
+  .app #page-memory,
+  .app #page-settings { padding-bottom: 12px; }
+
   /* ---------- 矮屏 / 横屏（高度小于 500px）：把高度留给对话和表单 ---------- */
   @media (max-height: 500px) {
     .app-header { grid-template-columns: 40px minmax(0, 1fr) auto; padding: 8px 12px 4px; padding-top: max(8px, var(--sat)); }
@@ -1224,14 +1230,17 @@ code {
     .app[data-page="chat"] .gear,
     .app[data-page="chat"] .plan-fab { width: 36px; height: 36px; }
     .app[data-page="chat"] .cg-stage { flex-basis: 20%; min-height: 0; }
-    .app.kb-open[data-page="chat"] .cg-stage { flex-basis: 12%; }
+    .app.kb-open[data-page="chat"] .cg-stage {
+      flex-basis: auto;
+      min-height: calc(max(8px, var(--sat)) + 36px + 18px);
+    }
     #page-chat::before { height: 10px; }
     nav button { height: 40px; }
     .plan-widget { height: 72dvh; max-height: calc(100dvh - var(--sat) - 8px); }
 
     .app #page-study,
     .app #page-memory,
-    .app #page-settings { overflow-y: auto; }
+    .app #page-settings { overflow-y: auto; padding-bottom: 20px; }
     .app #page-study .scroll,
     .app #page-settings .scroll,
     .app #page-memory .scroll { flex: none; overflow: visible; }
