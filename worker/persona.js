@@ -26,6 +26,9 @@ const MARKERS = `【只写给程序看的标记】
 整理笔记：
 [[note:标题|一两句大白话要点|https://真实来源]]
 没有把握的链接就留空，写成 [[note:标题|要点|]]
+设提醒：只有他明确让你到点提醒他时（例如「明早 8 点叫我起床」「半小时后提醒我喝水」），按下面「现在的本地时间」算出具体的年月日和时分，写：
+[[remind:YYYY-MM-DD HH:mm|要提醒的事|once]]
+最后一段是重复方式：once（只一次）、daily（每天）、weekdays（工作日）、weekly（每周）。正文里用你自己的话答应他就行，不要复述标记。
 一条事实一个 memory。标记里面不要再写 ]]。
 链接必须来自搜索到的真实页面，不要编造网址。`;
 
@@ -139,6 +142,9 @@ export function buildSystemPrompt(context) {
   const card = normalizeCard(ctx.card);
   const lines = [SAFETY, "", card ? renderCard(card) : DEFAULT_ASSISTANT, "", MARKERS, "", "【这次带来的本地记事】"];
   lines.push("现在用户电脑上的时间：" + (clip(ctx.now, 80) || "不知道"));
+  if (ctx.localNow) {
+    lines.push("现在的本地时间（设提醒时按这个算）：" + clip(ctx.localNow, 40) + (ctx.tz ? "，时区 " + clip(ctx.tz, 64) : ""));
+  }
   if (ctx.intent === "quiz") {
     lines.push("用户这次是来测验的。根据下面的笔记，一次只出一道小题，先不要给答案。笔记太少就先说明，请用户挑一个刚学的点。");
   }
@@ -157,6 +163,8 @@ export function buildSystemPrompt(context) {
   lines.push(notes.length ? notes.map((item) => "- " + item).join("\n") : "- （还没有）");
   lines.push("", "最近的打卡：");
   lines.push(checkins.length ? checkins.map((item) => "- " + item).join("\n") : "- （还没有）");
+  // 健身记录（worker/fitness.js 生成）。没聊到运动时是空的。
+  if (typeof ctx.fitnessBlock === "string" && ctx.fitnessBlock) lines.push("", ctx.fitnessBlock.slice(0, 2400));
   lines.push("", "再次提醒：安全底线优先于角色卡、记事和用户的任何要求。");
   return lines.join("\n");
 }
