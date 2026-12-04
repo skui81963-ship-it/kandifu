@@ -30,8 +30,18 @@
 | `assets/placeholder.svg` | 还没有角色卡时的头像 |
 | `examples/example.card.json` | 一张虚构的示例卡，可以导入试试 |
 | `worker/persona.js` | 固定的安全底线，以及怎样把角色卡拼成提示 |
-| `worker/src/index.js` | 转发到 xAI；没有钥匙时走演示回复 |
+| `js/fitness.js`、`css/fitness.css` | 「练」按钮和健身记录面板（每天数据、运动列表、补记）；聊天里的 `[[workout:…]]` 标记也在这里处理 |
+| `worker/fitness.js` | `/api/health-data`（快捷指令上传）和 `/api/fitness*`（网页读写）、聊天时的运动摘要。数据存在 D1 |
+| `docs/fitness-shortcut-guide.md` | 一步步教你在 iPhone 上做把 Apple Watch 数据寄过来的快捷指令 |
 | `worker/tts.js` | `/api/tts` 语音合成（Fish，火山备选）。钥匙 `FISH_API_KEY` 和音色 `FISH_VOICE_ID` 只放 Secret |
+| `js/cloud.js` | 第二版：通知、提醒、收件箱、云端人设 |
+| `sw.js` | 第二版：收到推送时弹通知（Service Worker） |
+| `worker/src/index.js` | 转发到 xAI；没有钥匙时走演示回复；每分钟的定时任务入口 |
+| `worker/src/v2.js` | 第二版的接口：通知、提醒、收件箱、云端人设、设置 |
+| `worker/src/proactive.js` | 第二版：到点提醒、早安晚安、主动消息（定时任务） |
+| `worker/src/schedule.js` | 第二版：时区、安静时段、「该不该主动说话」的规则 |
+| `worker/src/store.js` `secure.js` `push.js` | 第二版：数据库读写、云端人设加密、推送 |
+| `worker/migrations/` | 第二版：数据库（D1）的建表语句 |
 | `worker/wrangler.toml` | 模型名、允许哪些网页调用（`ALLOWED_ORIGINS`） |
 | `manifest.webmanifest` | 手机「添加到主屏幕」时用的名字和样式 |
 | `start.bat` | Windows 双击启动 |
@@ -223,6 +233,47 @@ npx wrangler secret put ACCESS_CODE   # 粘贴你编的口令
 
 CORS 只限制「哪些网页能从浏览器调用」，拦不住别人直接请求。真正挡住陌生人的是访问口令，所以口令不要太短，也不要发到公开的地方。本地开发（`.dev.vars` 里没写 `ACCESS_CODE`）不需要口令。
 
+## 健身记录（Apple Watch 数据）
+
+网页读不了 iPhone 的「健康」，所以由 iPhone 的**快捷指令**每天把数字寄给后端：`POST /api/health-data`，头部带 `X-Health-Token`（Secret `HEALTH_TOKEN`），正文是 JSON，比如 `{"date":"2026-12-03","steps":"8532","active_energy":"410","exercise_minutes":"35","resting_hr":"58","avg_hr":"71","sleep_hours":"7.2","weight_kg":"65","workouts":"跑步|32|310"}`。搭建教程见 `docs/fitness-shortcut-guide.md`。
+
+- `HEALTH_TOKEN` 只能往 `/api/health-data` 写数据，不能聊天、不能读任何东西；也可以不设它，直接用访问口令。
+- 数据存在 D1（`fitness_daily`、`fitness_workouts`），建表见 `worker/migrations/0002_fitness.sql`。需要先有 D1 绑定 `DB`（见 `wrangler.toml` 里的 `[[d1_databases]]`）。没有 D1 时这些接口返回 503，聊天不受影响。
+- 她聊到运动、睡眠时，后端把最近 7 天的摘要放进提示；你告诉她「我刚做了 20 分钟俯卧撑」，她会在回复末尾写一行标记，网页替你记下。
+- 测试：`cd worker && node test-fitness.mjs`（不联网，用 Node 自带的 SQLite 假装 D1）。
+- 部署：`npx wrangler secret put HEALTH_TOKEN`，再 `npx wrangler d1 migrations apply kandifu-db --remote`，最后 `npx wrangler deploy`。数据里没有姓名和人设，只有数字和运动名。
+
+## 第二版：提醒、早安晚安、主动消息
+
+后端每分钟醒一次（Cron），查 D1 数据库里有没有该发的话；她写好一句，先放进「收件箱」，再推送到手机或电脑。打开网页时，网页会把收件箱里的话放进聊天。所以就算通知没开，打开网页也能看到她说过的话。
+
+- **提醒**：聊天里说「明早 8 点叫我起床」「半小时后提醒我喝水」，她会在回复末尾写 `[[remind:2026-12-04 08:00|起床|once]]`（页面会藏起来），聊天里出现一张「⏰ 已设提醒」小卡片，可以撤销。也可以在「设置 → 提醒」里手动加、删。提醒不受安静时段限制。
+- **早安**：安静时段结束时（默认 08:00）。如果你在安静时段开始后已经跟她说过话，就不再道早安。
+- **晚安**：默认 23:30。你刚说过「晚安/去睡了」就不重复。
+- **主动消息**：你 1 小时没说话，她主动找你一次；你不回，她不会接着发。每天最多 4 条；连续 3 条没被回复，她先安静等你（早安晚安也停）；道过晚安后到早上不再用这条打扰你。安静时段默认 01:00–08:00，都能在「设置」里改。
+- **云端副本**：主动消息需要后端知道她是谁。人设卡的文字（不含头像）、记忆、笔记和最近 12 条聊天会用 `PERSONA_KEY` 加密后存进 D1。导入或保存角色卡、每次聊天、每次打开网页都会自动更新；在「设置」里可以关掉或一键清除。
+
+### 在 iPhone 上开通知
+
+1. 必须从**主屏幕图标**打开（Safari 标签页里开不了），iOS 16.4 以上。
+2. 「设置 → 通知、提醒和主动消息」→ 点「开启通知」→ 系统弹窗选「允许」。
+3. 点「发测试通知」，锁屏应该弹出一条。
+
+电脑上推荐用 Edge，同样在设置里点「开启通知」。Chrome 的推送要经过谷歌服务器，在中国大陆可能收不到。
+
+### 第二版上线要多做的几步（在 `worker` 目录）
+
+| 做什么 | 命令 |
+| --- | --- |
+| 建数据库（第一次） | `npx wrangler d1 create kandifu-db`，把输出的 `database_id` 填进 `wrangler.toml` |
+| 建表 | `npx wrangler d1 migrations apply kandifu-db --remote` |
+| 推送私钥、人设加密钥匙 | `npx wrangler secret put VAPID_PRIVATE_KEY`、`npx wrangler secret put PERSONA_KEY` |
+| 上线 | `npx wrangler deploy`（会同时打开每分钟的定时任务） |
+
+推送公钥 `VAPID_PUBLIC_KEY` 是公开的，写在 `wrangler.toml` 和 `js/config.js` 里，两处必须一样。Cloudflare 令牌需要额外的「Account → D1 → Edit」权限。
+
+本地测试：`.dev.vars` 里写 `PERSONA_KEY`、`VAPID_PRIVATE_KEY` 和 `DEV_TICK=1`，再 `npx wrangler d1 migrations apply kandifu-db --local`、`npx wrangler dev --local`。`DEV_TICK=1` 会打开 `/api/dev/tick?now=…`（模拟某个时间跑一次定时任务），**线上千万不要设**。测试：`npm test`（规则）和 `npm run test:local`（对着本机后端联调）。
+
 ## 常见问题
 
 **顶部是「没连上」**
@@ -242,11 +293,9 @@ wrangler 启动时会先去 Cloudflare 取一份网络信息，网络连不上�
 
 ## 以后想做、这一版不做
 
-- 语音聊天
-- 到点推送提醒（这一版只在打开页面时问好）
-- 搭档主动发消息
+- 语音聊天（另外在做）
 - 情绪变化：不同情绪对应不同立绘（电脑版已经留好 `setCg(url)` 这个换图入口）
-- 把记忆同步到云端
+- 手机和电脑之间同步聊天记录（现在各存一份）
 - 换成别的模型供应商
 
 ## 建议的阅读顺序

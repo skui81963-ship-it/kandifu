@@ -1,0 +1,3 @@
+# Cloudflare Pages 的响应头。sw.js 每次都要检查新版本，不然手机会一直用旧的通知代码。
+/sw.js
+  Cache-Control: no-cache

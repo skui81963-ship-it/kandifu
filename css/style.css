@@ -1244,3 +1244,9 @@ code {
   .sheet-backdrop,
   .plan-widget { transition: none; }
 }
+
+/* 第二版：聊天里「已设提醒」的小卡片，和设置里的提醒列表 */
+.bubble.reminder-set { background: transparent; border: 1px dashed var(--line); font-size: 0.9rem; }
+.reminder-undo { border: 0; background: transparent; color: var(--gold-deep); padding: 0; margin-left: 8px; font-size: 0.88rem; }
+#cloud-block .row > label { flex: 1; min-width: 120px; }
+#cloud-block input[type="time"], #cloud-block input[type="datetime-local"], #cloud-block input[type="number"] { min-height: 40px; }
