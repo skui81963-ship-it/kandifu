@@ -4,6 +4,10 @@
 
 import { buildSystemPrompt, normalizeCard } from "../persona.js";
 import { handleTts, ttsConfigured } from "../tts.js";
+import { handleFitness, healthTokenBypass, fitnessPromptBlock } from "../fitness.js";
+import { handleV2, afterChat, cloudReady } from "./v2.js";
+import { pushReady } from "./push.js";
+import { runTick } from "./proactive.js";
 
 // 允许哪些网页来调用后端：由 wrangler.toml 里的 ALLOWED_ORIGINS 决定（逗号隔开）。
 // 没写这个变量时，只允许自己电脑上的 5500 端口。
@@ -27,8 +31,8 @@ function isAllowedOrigin(origin) {
 function corsHeaders(origin) {
   const headers = {
     Vary: "Origin",
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, X-Access-Code",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, X-Access-Code, X-Health-Token",
     "Access-Control-Max-Age": "86400",
   };
   if (origin && isAllowedOrigin(origin)) {
@@ -122,6 +126,18 @@ export function buildMockReply(payload) {
   }
   if (/早安|早上好/.test(text)) {
     return `${hello}，早上好。我是${name}。吃早饭了没？吃完我们再看一小块。`;
+  }
+  // 演示「提醒」：在本地时间上加 2 分钟，按真回复的格式写标记。
+  if (/提醒我/.test(text)) {
+    const local = String((payload.context && payload.context.localNow) || "");
+    const match = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/.exec(local);
+    if (match) {
+      const t = new Date(Date.UTC(+match[1], +match[2] - 1, +match[3], +match[4], +match[5] + 2));
+      const pad = (n) => String(n).padStart(2, "0");
+      const when = `${t.getUTCFullYear()}-${pad(t.getUTCMonth() + 1)}-${pad(t.getUTCDate())} ${pad(t.getUTCHours())}:${pad(t.getUTCMinutes())}`;
+      const what = text.replace(/.*提醒我/, "").replace(/[。！!，,]+$/g, "").trim() || "看一眼手机";
+      return `好，两分钟后叫你。\n\n[[remind:${when}|${what}|once]]`;
+    }
   }
   if (/我喜欢|我的爱好|记住我/.test(text)) {
     const fact = text.replace(/\s+/g, " ").slice(0, 40);
@@ -338,7 +354,7 @@ async function openLive(messages, context, env, origin) {
   return sseResponse(origin, (send) => relayUpstream(upstream, send));
 }
 
-async function handleChat(request, env, origin) {
+async function handleChat(request, env, origin, ctx) {
   let payload;
   try {
     const raw = await request.text();
@@ -353,6 +369,12 @@ async function handleChat(request, env, origin) {
   const context = normalizeContext(payload.context);
   // 角色卡里的头像不会进提示词。normalizeCard 会丢掉图片。
   context.card = normalizeCard(payload.card || context.card);
+  // 健身记录：聊到运动时，把最近 7 天的摘要放进提示。永远由后端生成，不信网页传来的。
+  context.fitnessBlock = await fitnessPromptBlock(env, messages);
+  // 第二版：记下他最后说话的时间，并刷新云端人设。放到后台做，不拖慢回复。
+  if (env.DB && ctx && ctx.waitUntil) {
+    ctx.waitUntil(afterChat(env, payload, messages, context, Date.now()).catch((err) => console.log("afterChat", err && err.message)));
+  }
   // 请求里 mock: true，或者服务器上根本没有钥匙，都走演示回复。
   const useMock = payload.mock === true || !env.XAI_API_KEY;
   if (useMock) {
@@ -362,7 +384,7 @@ async function handleChat(request, env, origin) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     configure(env);
     const origin = request.headers.get("Origin");
     // 没有 Origin 的请求（例如你自己用 curl）放行，方便本地检查。
@@ -386,13 +408,17 @@ export default {
           locked: Boolean(env.ACCESS_CODE),
           // 语音钥匙和音色配好了没有。只说「有没有」，不说是什么。
           tts: ttsConfigured(env),
+          cloud: cloudReady(env),
+          push: pushReady(env),
         },
         200,
         origin,
       );
     }
     // 健康检查之外的接口，设置了口令就必须带对。
-    if (env.ACCESS_CODE && url.pathname.startsWith("/api/")) {
+    // 健身记录：快捷指令上传带了对的 HEALTH_TOKEN 时放行（细节在 worker/fitness.js）。
+    const healthPass = await healthTokenBypass(request, env, url);
+    if (env.ACCESS_CODE && url.pathname.startsWith("/api/") && !healthPass) {
       const given = request.headers.get("X-Access-Code") || "";
       if (!(await codeMatches(given, env.ACCESS_CODE))) {
         return json(
@@ -403,11 +429,20 @@ export default {
       }
     }
     if (request.method === "POST" && url.pathname === "/api/chat") {
-      return handleChat(request, env, origin);
+      return handleChat(request, env, origin, ctx);
     }
     if (request.method === "POST" && url.pathname === "/api/tts") {
       return handleTts(request, env, origin, { json, corsHeaders });
     }
+    const fitness = await handleFitness(request, env, url, origin, json);
+    if (fitness) return fitness;
+    const v2 = await handleV2(request, env, url, origin, json);
+    if (v2) return v2;
     return json({ error: "没有这个地址。" }, 404, origin);
+  },
+
+  // Cloudflare 每分钟叫醒一次（wrangler.toml 里的 [triggers]）：发提醒、早安晚安、主动消息。
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(runTick(env, event.scheduledTime || Date.now()));
   },
 };

@@ -8,6 +8,11 @@
 #   npx wrangler secret put FISH_VOICE_ID
 # 用火山的豆包声音复刻时，改 TTS_PROVIDER 为 "volc"，并设置 VOLC_API_KEY、VOLC_SPEAKER_ID。
 
+# 健身记录（worker/fitness.js）：需要 D1 绑定 DB，并把 Apple Watch 数据的上传令牌放进 Secret：
+#   npx wrangler secret put HEALTH_TOKEN
+# 建表：npx wrangler d1 migrations apply <库名> --remote（worker/migrations/0002_fitness.sql）
+# 可选 var：FITNESS_TZ，默认 "Asia/Shanghai"，决定「今天」按哪个时区算。
+
 # 后端名字。部署后网址是 https://kandifu-worker.你的子域名.workers.dev
 name = "kandifu-worker"
 main = "src/index.js"
@@ -29,3 +34,20 @@ ALLOWED_ORIGINS = "http://127.0.0.1:5500,http://localhost:5500,https://kandifu.p
 TTS_PROVIDER = "fish"
 # 先用 Fish 免费档的模型（只是模型名，不是秘密）。以后换成付费档改成 "s3-pro" 再 deploy。
 TTS_MODEL = "s3-pro-free"
+# 第二版：通知用的公钥（公开的，不是机密）。对应的私钥 VAPID_PRIVATE_KEY 只放在 Secret 里。
+VAPID_PUBLIC_KEY = "BBgHqm4gE86woWH5wic_EsF9il7yJ_3mFcwQm4o8OS6ajOWrI8XR1FLph-YNlSfudqo-KbdWMJrsUxlHIe865Ek"
+# 推送时告诉苹果/微软「是谁在发」，填网站地址即可。
+VAPID_SUBJECT = "https://kandifu.pages.dev"
+
+# 第二版：小数据库，存提醒、通知地址、加密后的云端人设。
+# 建库：npx wrangler d1 create kandifu-db ，把输出里的 database_id 填到下面。
+# 建表：npx wrangler d1 migrations apply kandifu-db --remote
+[[d1_databases]]
+binding = "DB"
+database_name = "kandifu-db"
+database_id = "b0cebfd8-3318-4fda-b6d7-3f944ecff41e"
+migrations_dir = "migrations"
+
+# 第二版：每分钟叫醒一次后端，发提醒、早安晚安、主动消息。
+[triggers]
+crons = ["* * * * *"]
