@@ -3,7 +3,7 @@
 // 没有钥匙时自动走演示模式，方便在自己电脑上看界面。
 
 import { buildSystemPrompt, normalizeCard } from "../persona.js";
-import { handleTts, ttsConfigured } from "../tts.js";
+import { handleTts, ttsConfigured, ttsEnabled, ttsDisabledResponse } from "../tts.js";
 import { handleFitness, healthTokenBypass, fitnessPromptBlock } from "../fitness.js";
 import { handleV2, afterChat, cloudReady } from "./v2.js";
 import { pushReady } from "./push.js";
@@ -407,13 +407,19 @@ export default {
           // 告诉网页：这个后端要不要口令。只说「要不要」，不说口令是什么。
           locked: Boolean(env.ACCESS_CODE),
           // 语音钥匙和音色配好了没有。只说「有没有」，不说是什么。
+          // ttsDisabled：总开关关掉时为 true，网页应隐藏喇叭，不要改用浏览器朗读。
           tts: ttsConfigured(env),
+          ttsDisabled: !ttsEnabled(env),
           cloud: cloudReady(env),
           push: pushReady(env),
         },
         200,
         origin,
       );
+    }
+    // 语音总开关关掉时，/api/tts 直接返回停用，不检查口令、不调用上游（也就不会产生费用）。
+    if (url.pathname === "/api/tts" && !ttsEnabled(env)) {
+      return ttsDisabledResponse(origin, json);
     }
     // 健康检查之外的接口，设置了口令就必须带对。
     // 健身记录：快捷指令上传带了对的 HEALTH_TOKEN 时放行（细节在 worker/fitness.js）。

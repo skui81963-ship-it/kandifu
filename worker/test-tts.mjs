@@ -34,9 +34,41 @@ await check("没配语音：503，健康检查 tts 为 false", async () => {
   assert.equal(r.status, 503);
   assert.equal((await r.json()).code, "tts_unconfigured");
   const h = await worker.fetch(new Request("https://worker.test/api/health"), {});
-  assert.equal((await h.json()).tts, false);
+  const health = await h.json();
+  assert.equal(health.tts, false);
+  assert.equal(health.ttsDisabled, false);
   const h2 = await worker.fetch(new Request("https://worker.test/api/health"), FISH);
-  assert.equal((await h2.json()).tts, true);
+  const health2 = await h2.json();
+  assert.equal(health2.tts, true);
+  assert.equal(health2.ttsDisabled, false);
+});
+
+await check("TTS_ENABLED=false：503 disabled，绝不调用上游，健康检查 tts 为 false", async () => {
+  let called = 0;
+  globalThis.fetch = async () => {
+    called += 1;
+    return new Response(new Uint8Array([1]), { status: 200 });
+  };
+  const env = { ...FISH, TTS_ENABLED: "false" };
+  const r = await worker.fetch(post({ text: "你好" }), env);
+  assert.equal(r.status, 503);
+  const body = await r.json();
+  assert.equal(body.disabled, true);
+  assert.equal(body.code, "tts_disabled");
+  assert.equal(called, 0);
+  const h = await (await worker.fetch(new Request("https://worker.test/api/health"), env)).json();
+  assert.equal(h.tts, false);
+  assert.equal(h.ttsDisabled, true);
+  // 关掉时也不要口令就能看到停用，方便核对。
+  const locked = await worker.fetch(post({ text: "你好" }), { ...env, ACCESS_CODE: "abc" });
+  assert.equal(locked.status, 503);
+  assert.equal((await locked.json()).disabled, true);
+  // "off" / "0" 同样视为暂停；"true" 则恢复并会走到上游。
+  assert.equal((await worker.fetch(post({ text: "你好" }), { ...FISH, TTS_ENABLED: "off" })).status, 503);
+  assert.equal((await worker.fetch(post({ text: "你好" }), { ...FISH, TTS_PROVIDER: "off" })).status, 503);
+  const on = await worker.fetch(post({ text: "你好" }), { ...FISH, TTS_ENABLED: "true" });
+  assert.equal(on.status, 200);
+  assert.equal(called, 1);
 });
 
 await check("Fish：钥匙和音色从环境读，音频流原样返回，带跨域头", async () => {

@@ -7,6 +7,10 @@
 //   volc          Secret：VOLC_API_KEY、VOLC_SPEAKER_ID    （豆包声音复刻 2.0）
 // 可选变量：TTS_MODEL、TTS_MAX_CHARS（默认 300）。
 //
+// 总开关 TTS_ENABLED：设为 "false" / "0" / "off" 时暂停语音（/api/tts 不调用上游，
+// 返回 503 {disabled:true}）。Secret 和音色都保留，改回 "true" 再 deploy 即可恢复。
+// TTS_PROVIDER = "off" 也同样视为暂停。
+//
 // 返回 audio/mpeg。Fish 直接把上游的音频流转给浏览器；火山的上游是一行一个 JSON、
 // 音频在 base64 里，这里边收边解码再转发，同样是流式。
 
@@ -20,11 +24,27 @@ function providerOf(env) {
   return String((env && env.TTS_PROVIDER) || "fish").toLowerCase();
 }
 
+const DISABLED_VALUES = new Set(["false", "0", "off", "no"]);
+
+// 总开关。没写 TTS_ENABLED 时默认开着；写成 false/0/off，或 TTS_PROVIDER=off，则暂停。
+export function ttsEnabled(env) {
+  if (!env) return true;
+  if (providerOf(env) === "off") return false;
+  const raw = env.TTS_ENABLED;
+  if (raw === undefined || raw === null || String(raw).trim() === "") return true;
+  return !DISABLED_VALUES.has(String(raw).toLowerCase().trim());
+}
+
 // 钥匙和音色都配好了才算开通。健康检查用它告诉网页「能不能出声」。
+// 暂停时不算开通，以免网页去调已经关掉的接口。
 export function ttsConfigured(env) {
-  if (!env) return false;
+  if (!env || !ttsEnabled(env)) return false;
   if (providerOf(env) === "volc") return Boolean(env.VOLC_API_KEY && env.VOLC_SPEAKER_ID);
   return Boolean(env.FISH_API_KEY && env.FISH_VOICE_ID);
+}
+
+export function ttsDisabledResponse(origin, json) {
+  return json({ error: "语音服务已暂停。", disabled: true, code: "tts_disabled" }, 503, origin);
 }
 
 function maxChars(env) {
@@ -188,6 +208,9 @@ async function volcUpstream(text, env) {
 
 // helpers 由 index.js 传入（json、corsHeaders），避免两个文件互相引用。
 export async function handleTts(request, env, origin, { json, corsHeaders }) {
+  if (!ttsEnabled(env)) {
+    return ttsDisabledResponse(origin, json);
+  }
   if (!ttsConfigured(env)) {
     return json({ error: "语音还没有开通。", code: "tts_unconfigured" }, 503, origin);
   }

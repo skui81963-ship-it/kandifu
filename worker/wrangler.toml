@@ -34,6 +34,9 @@ ALLOWED_ORIGINS = "http://127.0.0.1:5500,http://localhost:5500,https://kandifu.p
 TTS_PROVIDER = "fish"
 # 先用 Fish 免费档的模型（只是模型名，不是秘密）。以后换成付费档改成 "s3-pro" 再 deploy。
 TTS_MODEL = "s3-pro-free"
+# 语音总开关。false 时 /api/tts 不调用 Fish，返回 503 {disabled:true}。钥匙和音色 Secret 都保留。
+# 以后要重新打开：改成 "true"，在 worker 目录再运行一次 npx wrangler deploy。
+TTS_ENABLED = "false"
 # 第二版：通知用的公钥（公开的，不是机密）。对应的私钥 VAPID_PRIVATE_KEY 只放在 Secret 里。
 VAPID_PUBLIC_KEY = "BBgHqm4gE86woWH5wic_EsF9il7yJ_3mFcwQm4o8OS6ajOWrI8XR1FLph-YNlSfudqo-KbdWMJrsUxlHIe865Ek"
 # 推送时告诉苹果/微软「是谁在发」，填网站地址即可。

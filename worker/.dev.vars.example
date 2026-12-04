@@ -6,6 +6,7 @@
 # ACCESS_CODE=想要一道口令才能聊天时再写（本地一般不需要，上线一定要设）
 #
 # 语音（/api/tts）。音色 id 和钥匙一样，不要提交。
+# 总开关在 wrangler.toml 的 TTS_ENABLED（false 为暂停）。本地要试语音时设 TTS_ENABLED=true。
 # FISH_API_KEY=
 # FISH_VOICE_ID=
 #
