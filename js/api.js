@@ -33,7 +33,7 @@ const StudyApi = (() => {
     }
   }
 
-  async function chat({ url, accessCode, mock, messages, context, card, onEvent }) {
+  async function chat({ url, accessCode, mock, messages, context, card, cloud, onEvent }) {
     if (!url) {
       throw new Error("还没有后端地址。打开「设置」，在「后端地址」里填上。");
     }
@@ -43,7 +43,7 @@ const StudyApi = (() => {
     const response = await fetch(url + "/api/chat", {
       method: "POST",
       headers,
-      body: JSON.stringify({ messages, context, card: card || null, mock: Boolean(mock) }),
+      body: JSON.stringify({ messages, context, card: card || null, mock: Boolean(mock), cloud: cloud !== false }),
     });
 
     const type = response.headers.get("content-type") || "";

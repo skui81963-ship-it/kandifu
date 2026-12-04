@@ -16,6 +16,10 @@
     productionWorkerUrl: "https://kandifu-worker.kandifu.workers.dev",
 
     workerUrl: "",
+
+    // 第二版：推送通知用的公钥。它本来就是公开的，不是机密；私钥只在 Cloudflare 的 Secret 里。
+    // 要和 worker/wrangler.toml 里的 VAPID_PUBLIC_KEY 一模一样。
+    vapidPublicKey: "BBgHqm4gE86woWH5wic_EsF9il7yJ_3mFcwQm4o8OS6ajOWrI8XR1FLph-YNlSfudqo-KbdWMJrsUxlHIe865Ek",
   };
   window.STUDY_CONFIG.workerUrl = local
     ? window.STUDY_CONFIG.localWorkerUrl

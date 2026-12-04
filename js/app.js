@@ -82,11 +82,19 @@ function formatInline(escaped) {
 function stripTags(raw) {
   const memories = [];
   const notes = [];
-  const text = String(raw || "")
-    .replace(/\[\[(memory|note):([\s\S]*?)\]\]/g, (_, kind, body) => {
+  const reminders = [];
+  // 运动标记 [[workout:…]] 由 js/fitness.js 处理，这里只负责把它从气泡里藏起来。
+  const text = String(window.KandifuFitness ? window.KandifuFitness.strip(raw) : raw || "")
+    .replace(/\[\[(memory|note|remind):([\s\S]*?)\]\]/g, (_, kind, body) => {
       const value = body.trim();
       if (!value) return "";
-      if (kind === "memory") {
+      if (kind === "remind") {
+        // [[remind:2026-12-04 08:00|起床|once]]
+        const parts = value.split("|").map((part) => part.trim());
+        if (parts.length >= 2 && parts[0] && parts[1]) {
+          reminders.push({ when: parts[0], text: parts[1], repeat: parts[2] || "once" });
+        }
+      } else if (kind === "memory") {
         memories.push(value.replace(/\s+/g, " "));
       } else {
         const parts = value.split("|");
@@ -98,7 +106,7 @@ function stripTags(raw) {
     })
     .replace(/\n{3,}/g, "\n\n")
     .trim();
-  return { text, memories, notes };
+  return { text, memories, notes, reminders };
 }
 
 // 字还在往外冒时，末尾可能是半个 [[memory: 。先藏起来，避免标签闪一下。
@@ -319,6 +327,8 @@ function pickGreeting(hour) {
 function ensureGreeting() {
   const today = todayStr();
   if (state.lastGreetingDate === today) return;
+  // 开了云端副本、又有角色卡时，早安由后端（她本人）来说，网页就不再自己打招呼，免得说两遍。
+  if (KandifuCloud.cloudOn() && currentCard()) return;
   pushMessage({
     id: crypto.randomUUID(),
     role: "assistant",
@@ -345,8 +355,16 @@ function messageNode(message) {
   const col = document.createElement("div");
   col.className = "msg-col";
   const bubble = document.createElement("div");
-  bubble.className = "bubble" + (message.pending ? " pending" : "");
+  bubble.className = "bubble" + (message.pending ? " pending" : "") + (message.kind === "reminder-set" ? " reminder-set" : "");
   bubble.innerHTML = renderRich(message.content || "");
+  if (message.kind === "reminder-set" && message.reminderId && !message.undone) {
+    const undo = document.createElement("button");
+    undo.type = "button";
+    undo.className = "reminder-undo";
+    undo.textContent = "撤销";
+    undo.addEventListener("click", () => undoReminder(message.id));
+    bubble.appendChild(undo);
+  }
   col.appendChild(bubble);
   const time = document.createElement("div");
   time.className = "time";
@@ -402,6 +420,8 @@ function buildContext(intent) {
   const openPlans = state.plans.filter((plan) => !plan.done && (plan.scope === "weekly" || plan.date === today));
   return {
     now: new Date().toLocaleString("zh-CN", { hour12: false }),
+    localNow: KandifuCloud.localNow(),
+    tz: KandifuCloud.timeZone(),
     intent: intent === "quiz" ? "quiz" : "chat",
     studiedALot: state.checkins.filter((item) => item.date === today).length >= 4,
     memories: state.memories.slice(-20).map((item) => item.text),
@@ -487,7 +507,7 @@ async function sendUserText(text, intent) {
   setStatus("正在回复…");
 
   const history = state.messages
-    .filter((message) => message.kind !== "error" && message.id !== replyId && message.content.trim())
+    .filter((message) => message.kind !== "error" && message.kind !== "reminder-set" && message.id !== replyId && message.content.trim())
     .slice(-16)
     .map((message) => ({ role: message.role, content: message.content }));
 
@@ -501,6 +521,7 @@ async function sendUserText(text, intent) {
       messages: history,
       context: buildContext(intent),
       card: StudyCard.forRequest(currentCard()),
+      cloud: KandifuCloud.cloudOn(),
       onEvent(event) {
         if (event.type === "delta") {
           raw += event.text || "";
@@ -523,12 +544,14 @@ async function sendUserText(text, intent) {
       },
     });
     const parsed = stripTags(raw);
+    if (window.KandifuFitness) window.KandifuFitness.logMarkers(raw);
     const message = state.messages.find((item) => item.id === replyId);
     message.pending = false;
     message.content = parsed.text || "……我好像没说出来。再说一次？";
     message.sources = citations;
     const added = applySideEffects(parsed, citations);
     persist();
+    if (parsed.reminders.length) setRemindersFromChat(parsed.reminders);
     // 人在聊天页时，记忆和学习页也要先画好，切过去才看得到新内容。
     renderChat();
     renderMemory();
@@ -934,6 +957,7 @@ function fillSettings() {
   document.getElementById("access-code").value = accessCode();
   document.getElementById("mock-mode").checked = Boolean(state.settings.mockMode);
   fillCardForm();
+  renderCloudPanel();
 }
 
 async function refreshStatus() {
@@ -1270,6 +1294,7 @@ function bind() {
       rewriteTodayGreeting();
       fillCardForm();
       toast("角色卡已保存在这台浏览器");
+      syncPersonaQuietly(true);
     } catch (err) {
       toast(err.message || "没保存成");
     }
@@ -1318,6 +1343,7 @@ function bind() {
       rewriteTodayGreeting();
       fillCardForm();
       toast("角色卡已导入");
+      syncPersonaQuietly(true);
     } catch (err) {
       toast(err.message || "这个角色卡读不了");
     }
@@ -1335,6 +1361,8 @@ function bind() {
     rewriteTodayGreeting();
     fillCardForm();
     toast("角色卡已移除");
+    // 卡没了，云端那份也删掉，她就不会再用旧人设主动发消息。
+    KandifuCloud.deletePersona().catch(() => {});
   });
 
   document.getElementById("settings-form").addEventListener("submit", (event) => {
@@ -1385,6 +1413,312 @@ function bind() {
   });
 }
 
+
+// ---------------- 第二版：提醒、通知、主动消息 ----------------
+
+function personaPayload() {
+  const card = StudyCard.forRequest(currentCard());
+  if (!card) return null;
+  const ctx = buildContext("chat");
+  const messages = state.messages
+    .filter((message) => message.kind !== "error" && message.kind !== "reminder-set" && !message.pending && message.content.trim())
+    .slice(-12)
+    .map((message) => ({ role: message.role, content: message.content }));
+  return { card, memories: ctx.memories, notes: ctx.notes, messages };
+}
+
+// 上传云端人设。loud 为 true 时成功/失败都提示一声。
+async function syncPersonaQuietly(loud) {
+  if (!KandifuCloud.cloudOn() || !workerBase()) return;
+  const payload = personaPayload();
+  if (!payload) return;
+  try {
+    await KandifuCloud.syncPersona(payload);
+    if (loud) toast("人设已同步到云端");
+  } catch (err) {
+    if (loud && err.code !== "no_cloud") toast("人设没同步上：" + err.message);
+  }
+}
+
+function formatWhen(ts) {
+  const d = new Date(ts);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+const REPEAT_LABEL = { once: "", daily: "（每天）", weekdays: "（工作日）", weekly: "（每周）" };
+
+async function setRemindersFromChat(list) {
+  for (const item of list) {
+    try {
+      const reminder = await KandifuCloud.addReminder(item);
+      pushMessage({
+        id: crypto.randomUUID(),
+        role: "assistant",
+        kind: "reminder-set",
+        reminderId: reminder.id,
+        content: `⏰ 已设提醒：${formatWhen(reminder.due_utc)} ${reminder.text}${REPEAT_LABEL[reminder.repeat] || ""}`,
+        createdAt: Date.now(),
+        sources: [],
+      });
+    } catch (err) {
+      pushMessage({
+        id: crypto.randomUUID(),
+        role: "assistant",
+        kind: "reminder-set",
+        content: `⏰ 提醒没设上（${item.when} ${item.text}）：${err.message}`,
+        createdAt: Date.now(),
+        sources: [],
+      });
+    }
+  }
+  persist();
+  renderChat();
+  renderReminders();
+}
+
+async function undoReminder(messageId) {
+  const message = state.messages.find((item) => item.id === messageId);
+  if (!message || !message.reminderId) return;
+  try {
+    await KandifuCloud.removeReminder(message.reminderId);
+  } catch (err) {
+    if (err.status !== 404) {
+      toast("没撤销成：" + err.message);
+      return;
+    }
+  }
+  message.undone = true;
+  message.content = message.content.replace("⏰ 已设提醒", "⏰ 已撤销提醒");
+  persist();
+  renderChat();
+  renderReminders();
+  toast("提醒已撤销");
+}
+
+// 收件箱：她在你不在的时候说的话。
+function receiveInbox(messages) {
+  let added = 0;
+  for (const item of messages) {
+    const id = "inbox-" + item.id;
+    if (state.messages.some((message) => message.id === id)) continue;
+    pushMessage({
+      id,
+      role: "assistant",
+      content: item.text,
+      createdAt: item.createdAt || Date.now(),
+      kind: item.kind === "reminder" ? "reminder" : "proactive",
+      sources: [],
+    });
+    added += 1;
+  }
+  if (!added) return;
+  state.messages.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  persist();
+  renderChat();
+}
+
+async function renderReminders() {
+  const box = document.getElementById("rem-list");
+  if (!box) return;
+  if (!workerBase()) {
+    box.innerHTML = '<p class="empty">还没有后端地址。</p>';
+    return;
+  }
+  try {
+    const list = await KandifuCloud.listReminders();
+    box.replaceChildren();
+    if (!list.length) {
+      box.innerHTML = '<p class="empty">还没有提醒。</p>';
+      return;
+    }
+    for (const item of list) {
+      const card = document.createElement("article");
+      card.className = "card";
+      card.dataset.id = item.id;
+      card.innerHTML = `
+        <p>${escapeHtml(formatWhen(item.due_utc))} ${escapeHtml(item.text)}${escapeHtml(REPEAT_LABEL[item.repeat] || "")}</p>
+        <div class="actions"><button type="button" data-action="delete-reminder">删除</button></div>`;
+      box.appendChild(card);
+    }
+  } catch (err) {
+    box.innerHTML = `<p class="empty">${escapeHtml(err.code === "no_cloud" ? "后端还没开通提醒功能。" : "读不到提醒：" + err.message)}</p>`;
+  }
+}
+
+function pushStateText(info) {
+  const perm = KandifuCloud.permissionState();
+  if (KandifuCloud.isIOS() && !KandifuCloud.isStandalone()) {
+    return "现在是在 Safari 标签页里。iPhone 要先「分享 → 添加到主屏幕」，再从主屏幕图标打开，才能开通知。";
+  }
+  if (perm === "unsupported") return "这个浏览器收不了网页通知。电脑上推荐用 Edge。打开页面时，她的消息照样会出现在聊天里。";
+  if (perm === "denied") {
+    return KandifuCloud.isIOS()
+      ? "通知被关掉了：去 iPhone「设置 → 通知」里找到这个应用，打开「允许通知」。"
+      : "通知被浏览器拦住了：点地址栏左边的锁形图标，把「通知」改成允许。";
+  }
+  if (info && info.device && perm === "granted") return "✅ 这台设备已经开了通知。";
+  return "这台设备还没开通知。点「开启通知」，系统弹窗选「允许」。";
+}
+
+async function renderCloudPanel() {
+  const stateLine = document.getElementById("push-state");
+  if (!stateLine) return;
+  document.getElementById("cloud-on").checked = KandifuCloud.cloudOn();
+  if (!workerBase()) {
+    stateLine.textContent = "还没有后端地址。";
+    return;
+  }
+  try {
+    const info = await KandifuCloud.status();
+    stateLine.textContent = pushStateText(info) + (info.persona ? "" : " 云端还没有人设，主动消息和早安晚安暂时不会发。");
+    const p = info.prefs || {};
+    document.getElementById("pref-proactive").checked = Boolean(p.proactive_on);
+    document.getElementById("pref-idle").value = p.idle_minutes || 60;
+    document.getElementById("pref-quiet-start").value = p.quiet_start || "01:00";
+    document.getElementById("pref-quiet-end").value = p.quiet_end || "08:00";
+    document.getElementById("pref-morning").checked = Boolean(p.morning_on);
+    document.getElementById("pref-night").checked = Boolean(p.night_on);
+    document.getElementById("pref-night-at").value = p.night_at || "23:30";
+  } catch (err) {
+    stateLine.textContent =
+      err.code === "access_code" ? "先在下面填好访问口令。" : err.code === "no_cloud" ? "后端还没开通这部分功能。" : "没连上后端：" + err.message;
+  }
+  renderReminders();
+}
+
+function bindCloud() {
+  const guard = (fn) => async (event) => {
+    const button = event && event.currentTarget;
+    if (button && button.disabled !== undefined) button.disabled = true;
+    try {
+      await fn(event);
+    } catch (err) {
+      toast(err.message || "没成功");
+    } finally {
+      if (button && button.disabled !== undefined) button.disabled = false;
+    }
+  };
+
+  // 注意：iPhone 要求在点按钮的这一下直接请求通知权限，所以这里不能先做别的耗时操作。
+  document.getElementById("push-enable").addEventListener(
+    "click",
+    guard(async () => {
+      await KandifuCloud.enablePush();
+      toast("通知开好了");
+      await syncPersonaQuietly(false);
+      renderCloudPanel();
+    }),
+  );
+  document.getElementById("push-test").addEventListener(
+    "click",
+    guard(async () => {
+      const res = await KandifuCloud.testPush();
+      toast(res.ok ? "已发出，看看有没有弹通知" : "推送服务没收下（" + res.status + "）");
+    }),
+  );
+  document.getElementById("push-disable").addEventListener(
+    "click",
+    guard(async () => {
+      await KandifuCloud.disablePush();
+      toast("这台设备不再收通知");
+      renderCloudPanel();
+    }),
+  );
+
+  document.getElementById("prefs-form").addEventListener(
+    "submit",
+    guard(async (event) => {
+      event.preventDefault();
+      await KandifuCloud.savePrefs({
+        proactive_on: document.getElementById("pref-proactive").checked,
+        idle_minutes: Number(document.getElementById("pref-idle").value) || 60,
+        quiet_start: document.getElementById("pref-quiet-start").value || "01:00",
+        quiet_end: document.getElementById("pref-quiet-end").value || "08:00",
+        morning_on: document.getElementById("pref-morning").checked,
+        night_on: document.getElementById("pref-night").checked,
+        night_at: document.getElementById("pref-night-at").value || "23:30",
+      });
+      toast("设置已保存");
+      renderCloudPanel();
+    }),
+  );
+
+  document.getElementById("cloud-on").addEventListener(
+    "change",
+    guard(async (event) => {
+      const on = event.target.checked;
+      if (!on) {
+        const ok = confirm("关掉以后会删除云端的人设和最近聊天，她也不会再主动找你、道早安晚安（提醒照常）。确定吗？");
+        if (!ok) {
+          event.target.checked = true;
+          return;
+        }
+        KandifuCloud.setCloudOn(false);
+        await KandifuCloud.deletePersona();
+        toast("云端副本已关闭并删除");
+      } else {
+        KandifuCloud.setCloudOn(true);
+        await syncPersonaQuietly(true);
+      }
+      renderCloudPanel();
+    }),
+  );
+  document.getElementById("cloud-sync").addEventListener(
+    "click",
+    guard(async () => {
+      if (!currentCard()) throw new Error("还没有角色卡，先导入一张。");
+      if (!KandifuCloud.cloudOn()) throw new Error("先打开「云端副本」。");
+      await KandifuCloud.syncPersona(personaPayload());
+      toast("人设已同步到云端");
+      renderCloudPanel();
+    }),
+  );
+  document.getElementById("cloud-clear").addEventListener(
+    "click",
+    guard(async () => {
+      const ok = confirm("删除云端的人设、记忆摘要、最近聊天和还没取的主动消息。手机和电脑里的聊天不受影响。确定吗？");
+      if (!ok) return;
+      await KandifuCloud.deletePersona();
+      toast("云端数据已清除");
+      renderCloudPanel();
+    }),
+  );
+
+  document.getElementById("rem-form").addEventListener(
+    "submit",
+    guard(async (event) => {
+      event.preventDefault();
+      const when = document.getElementById("rem-when").value.replace("T", " ");
+      const text = document.getElementById("rem-text").value.trim();
+      const repeat = document.getElementById("rem-repeat").value;
+      const reminder = await KandifuCloud.addReminder({ when, text, repeat });
+      document.getElementById("rem-text").value = "";
+      toast("提醒已添加：" + formatWhen(reminder.due_utc));
+      renderReminders();
+    }),
+  );
+  document.getElementById("rem-list").addEventListener(
+    "click",
+    guard(async (event) => {
+      const button = event.target.closest("button[data-action='delete-reminder']");
+      if (!button) return;
+      const id = button.closest(".card").dataset.id;
+      await KandifuCloud.removeReminder(id);
+      toast("提醒已删除");
+      renderReminders();
+    }),
+  );
+}
+
+function bootCloud() {
+  KandifuCloud.init({ base: workerBase, code: accessCode, onInbox: receiveInbox });
+  if (!workerBase() || !accessCode()) return;
+  // 每次打开都告诉后端现在的时区，并顺手同步一次人设（已有角色卡的人升级后就会自动上传）。
+  KandifuCloud.savePrefs({}).catch(() => {});
+  syncPersonaQuietly(false);
+}
+
 function renderAll() {
   renderChat();
   renderPlans();
@@ -1399,6 +1733,8 @@ function renderAll() {
 function boot() {
   ensureGreeting();
   bind();
+  bindCloud();
+  bootCloud();
   renderAll();
   const hash = location.hash.replace("#", "");
   // 电脑版设置默认是收起的，所以刷新后总是从聊天开始。

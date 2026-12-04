@@ -22,6 +22,7 @@
       rel="stylesheet"
     />
     <link rel="stylesheet" href="css/style.css" />
+    <link rel="stylesheet" href="css/fitness.css" />
   </head>
   <body>
     <!--
@@ -255,6 +256,67 @@
               </div>
             </form>
 
+            <div id="cloud-block" class="stack settings-block">
+              <h3>通知、提醒和主动消息</h3>
+              <p id="push-state" class="hint">正在检查…</p>
+              <div class="row">
+                <button class="btn" type="button" id="push-enable">开启通知</button>
+                <button class="btn ghost" type="button" id="push-test">发测试通知</button>
+                <button class="btn ghost" type="button" id="push-disable">关闭这台设备的通知</button>
+              </div>
+
+              <form id="prefs-form" class="stack">
+                <label class="checkline">
+                  <input id="pref-proactive" type="checkbox" />
+                  <span>我一段时间没说话，她主动找我一次</span>
+                </label>
+                <label>多久没说话算「一段时间」（分钟）<input id="pref-idle" type="number" min="15" max="1440" step="5" inputmode="numeric" /></label>
+                <div class="row">
+                  <label>安静时段开始<input id="pref-quiet-start" type="time" /></label>
+                  <label>结束（这时道早安）<input id="pref-quiet-end" type="time" /></label>
+                </div>
+                <label class="checkline">
+                  <input id="pref-morning" type="checkbox" />
+                  <span>早安（安静时段结束时）</span>
+                </label>
+                <div class="row">
+                  <label class="checkline">
+                    <input id="pref-night" type="checkbox" />
+                    <span>晚安</span>
+                  </label>
+                  <input id="pref-night-at" type="time" aria-label="晚安时间" />
+                </div>
+                <p class="hint">安静时段里她不会主动找你（你设的提醒照常响）。道过晚安后，到早上都不会再用「好久没说话」打扰你；连续 3 条没回，她会先安静等你。</p>
+                <button class="btn" type="submit">保存这些设置</button>
+              </form>
+
+              <label class="checkline">
+                <input id="cloud-on" type="checkbox" />
+                <span>云端副本：把人设、记忆和最近 12 条聊天加密存到后端（主动消息和早安晚安需要它；导入或保存角色卡、每次聊天都会自动更新）</span>
+              </label>
+              <div class="row">
+                <button class="btn ghost" type="button" id="cloud-sync">现在上传一次</button>
+                <button class="btn danger" type="button" id="cloud-clear">清除云端数据</button>
+              </div>
+
+              <h3>提醒</h3>
+              <p class="hint">也可以直接在聊天里说：「明早 8 点叫我起床」「半小时后提醒我喝水」。</p>
+              <form id="rem-form" class="stack">
+                <label>什么时候<input id="rem-when" type="datetime-local" required /></label>
+                <label>提醒什么<input id="rem-text" maxlength="200" placeholder="例如：喝水" required /></label>
+                <div class="row">
+                  <select id="rem-repeat" aria-label="重复">
+                    <option value="once">只一次</option>
+                    <option value="daily">每天</option>
+                    <option value="weekdays">工作日</option>
+                    <option value="weekly">每周</option>
+                  </select>
+                  <button class="btn" type="submit">添加提醒</button>
+                </div>
+              </form>
+              <div id="rem-list" class="list"></div>
+            </div>
+
             <div class="stack settings-block">
               <h3>备份</h3>
               <p class="hint">导出一个 JSON 文件，就是全部聊天、记忆、计划和笔记。换浏览器之前先导出。</p>
@@ -297,7 +359,9 @@
     <script src="js/storage.js"></script>
     <script src="js/card.js"></script>
     <script src="js/api.js"></script>
+    <script src="js/cloud.js"></script>
     <script src="js/app.js"></script>
     <script src="js/tts.js"></script>
+    <script src="js/fitness.js"></script>
   </body>
 </html>
