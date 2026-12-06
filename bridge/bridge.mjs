@@ -7,6 +7,7 @@ import http from "node:http";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
+import { Readable } from "node:stream";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -194,6 +195,44 @@ export function diffSnapshots(before, after, root) {
     else if (before.get(file) !== sig) modified.push(rel);
   }
   return { created: created.sort().slice(0, 50), modified: modified.sort().slice(0, 50) };
+}
+
+// ---- 手机远程：哪些文件要送回手机 ----
+// 做法：任务开始前给工作区拍一张「照片」（snapshot），做完再拍一张，新建的、改过的文件就是这件事的成果。
+// 不需要助手配合，也不用约定输出文件夹：它把文件放在工作区的哪里都行。
+export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+export const MAX_UPLOAD_FILES = 10;
+const NOT_OUTPUT_NAME = /^(~\$|thumbs\.db$|desktop\.ini$)|\.(tmp|part|crdownload|lock|swp)$/i;
+
+export function collectOutputs(before, after, root, { maxBytes = MAX_UPLOAD_BYTES, maxFiles = MAX_UPLOAD_FILES } = {}) {
+  const found = [];
+  for (const [file, sig] of after) {
+    const isNew = !before.has(file);
+    if (!isNew && before.get(file) === sig) continue;
+    const rel = path.relative(root, file).split(path.sep).join("/");
+    const name = path.basename(file);
+    // 隐藏文件夹/文件（.claude、.git 这类）和办公软件的临时文件不算成果。
+    if (rel.split("/").some((part) => part.startsWith(".")) || NOT_OUTPUT_NAME.test(name)) continue;
+    const [size, mtimeMs] = String(sig).split(":").map(Number);
+    if (!size) continue;
+    found.push({ rel, abs: file, name, size, mtimeMs, isNew });
+  }
+  // 新建的排前面，再按修改时间从新到旧。
+  found.sort((a, b) => Number(b.isNew) - Number(a.isNew) || b.mtimeMs - a.mtimeMs);
+  const send = [];
+  const skipped = [];
+  for (const item of found) {
+    if (item.size > maxBytes) skipped.push({ name: item.name, size: item.size, reason: "too_large" });
+    else if (send.length >= maxFiles) skipped.push({ name: item.name, size: item.size, reason: "too_many" });
+    else send.push(item);
+  }
+  return { send, skipped };
+}
+
+export function humanSize(bytes) {
+  if (bytes >= 1048576) return (bytes / 1048576).toFixed(1) + "MB";
+  if (bytes >= 1024) return Math.round(bytes / 1024) + "KB";
+  return bytes + "B";
 }
 
 // 从助手的输出里拿最后的回答。NDJSON 优先找 type=final 的那一行，没有就退回到最后一段 text，再不行就用原文。
@@ -422,6 +461,7 @@ export function createBridge(config, token, { startAgentImpl = startAgent } = {}
       exitCode: null,
       error: null,
       files: { created: [], modified: [] },
+      outputs: { send: [], skipped: [] },
       cwd,
       startedAt: Date.now(),
       endedAt: null,
@@ -440,7 +480,9 @@ export function createBridge(config, token, { startAgentImpl = startAgent } = {}
     const finish = (status, error) => {
       job.status = status;
       if (error) job.error = error;
-      job.files = diffSnapshots(before, snapshot(config.workspace), config.workspace);
+      const after = snapshot(config.workspace);
+      job.files = diffSnapshots(before, after, config.workspace);
+      job.outputs = collectOutputs(before, after, config.workspace);
       job.progress = status === "done" ? "做完了" : "停下了";
       job.endedAt = Date.now();
       if (running === job) running = null;
@@ -525,7 +567,9 @@ export function createBridge(config, token, { startAgentImpl = startAgent } = {}
       job.exitCode = code;
       const { answer, reason } = extractAnswer(stdout, config.output);
       job.answer = answer.slice(0, 6000);
-      job.files = diffSnapshots(before, snapshot(config.workspace), config.workspace);
+      const after = snapshot(config.workspace);
+      job.files = diffSnapshots(before, after, config.workspace);
+      job.outputs = collectOutputs(before, after, config.workspace);
       if (job.timedOut) {
         job.status = "timeout";
         job.error = `超过 ${config.timeoutMinutes} 分钟还没做完，已经让它停下了。`;
@@ -648,15 +692,89 @@ export function createRemotePoller(config, server, { fetchImpl = fetch, log = co
     if (!res.ok && res.status !== 409) throw new Error(`线上后端返回 ${res.status}${data.error ? "：" + String(data.error).slice(0, 120) : ""}`);
     return { status: res.status, data };
   };
-  const resultOf = (job) => ({
+  const resultOf = (job, sent = { uploaded: [], note: "" }) => ({
     status: job.status,
     answer: job.answer || "",
     error: job.error || "",
     exitCode: job.exitCode,
     workspace: job.cwd,
     files: job.files,
+    // 已经传到线上、手机上能下载的文件（只有名字和大小）。没传成的原因写在 uploadNote 里。
+    uploaded: sent.uploaded,
+    uploadNote: sent.note,
     via: "remote",
   });
+
+  // 把一个文件流式传给 Worker：不整个读进内存；带 Content-Length，R2 才肯直接收流。
+  async function putFile(jobId, planned) {
+    // 上传前再看一眼：文件还在不在、能不能读（Windows 上被 PowerPoint 之类打开着可能读不了）、现在多大。
+    let item;
+    try {
+      const size = fs.statSync(planned.abs).size;
+      fs.closeSync(fs.openSync(planned.abs, "r"));
+      item = { ...planned, size };
+    } catch {
+      return { ok: false, reason: "unreadable", message: "读不了（可能正被别的程序打开着，关掉再试）" };
+    }
+    if (item.size === 0) return { ok: false, reason: "empty", message: "是空文件" };
+    if (item.size > MAX_UPLOAD_BYTES) return { ok: false, reason: "too_large", message: `超过 ${humanSize(MAX_UPLOAD_BYTES)}` };
+    const route = `/bridge/jobs/${encodeURIComponent(jobId)}/files?name=${encodeURIComponent(item.name)}`;
+    // 按「至少每秒 50KB」估一个上限：最少 1 分钟，最多 15 分钟。
+    const timeout = Math.round(Math.min(15 * 60000, Math.max(60000, (item.size / 50000) * 1000)));
+    let res;
+    try {
+      res = await fetchImpl(base + route, {
+        method: "PUT",
+        headers: { Authorization: "Bearer " + remote.token, "Content-Length": String(item.size), "Content-Type": "application/octet-stream" },
+        body: Readable.toWeb(fs.createReadStream(item.abs)),
+        duplex: "half",
+        signal: AbortSignal.timeout(timeout),
+      });
+    } catch (err) {
+      return { ok: false, retry: true, reason: "network", message: "网络断了" };
+    }
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 201) return { ok: true, file: data.file };
+    if (res.status === 503 && data.code === "files_off") return { ok: false, stop: true, reason: "files_off", message: "线上还没开通文件仓库（R2）" };
+    if (res.status === 401) return { ok: false, stop: true, reason: "token", message: "桥令牌不对" };
+    if (res.status === 409) return { ok: false, stop: true, reason: "closed", message: "这件事已经结束或被取消了" };
+    if (res.status === 413) return { ok: false, reason: "too_large", message: "文件太大" };
+    if (res.status === 429) return { ok: false, stop: true, reason: "too_many", message: "文件太多" };
+    if (res.status >= 500) return { ok: false, retry: true, reason: "server", message: "线上后端出错（" + res.status + "）" };
+    return { ok: false, reason: "rejected", message: "线上后端没收（" + res.status + (data.error ? "：" + String(data.error).slice(0, 80) : "") + "）" };
+  }
+
+  // 做完一件事后，把成果文件传上去。返回 { uploaded: [{name,size}], note }。出任何问题都不影响结果送回。
+  async function uploadOutputs(jobId, job) {
+    const plan = job.outputs || { send: [], skipped: [] };
+    const uploaded = [];
+    const problems = plan.skipped.map((item) =>
+      item.reason === "too_large"
+        ? `「${item.name}」${humanSize(item.size)}，超过 ${humanSize(MAX_UPLOAD_BYTES)}，没传到手机`
+        : `「${item.name}」因为一件事最多传 ${MAX_UPLOAD_FILES} 个文件，没传`,
+    );
+    let stopped = false;
+    for (const item of plan.send) {
+      if (stopped) {
+        problems.push(`「${item.name}」没传`);
+        continue;
+      }
+      let out = await putFile(jobId, item);
+      if (!out.ok && out.retry) {
+        await new Promise((r) => setTimeout(r, 1500));
+        out = await putFile(jobId, item);
+      }
+      if (out.ok) {
+        uploaded.push({ name: out.file && out.file.name ? out.file.name : item.name, size: out.file && out.file.size ? out.file.size : item.size });
+        log(`手机远程：文件「${item.name}」（${humanSize(item.size)}）已传到线上，手机上可以下载。`);
+      } else {
+        problems.push(`「${item.name}」${out.message}，没传到手机`);
+        log(`手机远程：文件「${item.name}」没传成：${out.message}`);
+        if (out.stop) stopped = true;
+      }
+    }
+    return { uploaded, note: problems.length ? "有文件没传到手机：" + problems.join("；") + "。文件还在电脑的工作区里。" : "" };
+  }
   const waitFor = async (job) => {
     while (job.status === "running") await new Promise((r) => setTimeout(r, waitMs));
     return job;
@@ -682,7 +800,15 @@ export function createRemotePoller(config, server, { fetchImpl = fetch, log = co
       if (!started.job) {
         result = { status: "failed", error: started.body.error || "小助手没能开工。", code: started.body.code || "", via: "remote" };
       } else {
-        result = resultOf(await waitFor(started.job));
+        const finished = await waitFor(started.job);
+        // 先传文件，再送结果：手机上看到「做完了」的时候，下载按钮已经在了。
+        let sent = { uploaded: [], note: "" };
+        try {
+          sent = await uploadOutputs(item.id, finished);
+        } catch (err) {
+          sent = { uploaded: [], note: "传文件时出错了：" + String(err.message).slice(0, 80) + "。文件还在电脑的工作区里。" };
+        }
+        result = resultOf(finished, sent);
       }
       const posted = await call(`/bridge/jobs/${encodeURIComponent(item.id)}/result`, {
         status: result.status === "done" ? "done" : "failed",
@@ -732,6 +858,7 @@ if (isMain) {
     else console.log(found ? `小助手命令：${found}` : `⚠ 找不到小助手命令：${config.agentCommand}`);
     if (config.remote.workerUrl && config.remote.token) {
       console.log(`手机远程：已打开，每 ${config.remote.pollSeconds} 秒看一次 ${config.remote.workerUrl} 的信箱。`);
+      console.log(`文件回传：做出来的文件会自动传到手机上（每个最大 ${MAX_UPLOAD_BYTES / 1048576}MB，一件事最多 ${MAX_UPLOAD_FILES} 个）。`);
       createRemotePoller(config, server).start();
     } else if (config.remote.workerUrl || config.remote.token) {
       console.log("手机远程：remote.workerUrl 和 remote.token 要都填上才会打开。");
