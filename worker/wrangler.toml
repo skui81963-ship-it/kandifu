@@ -18,6 +18,11 @@
 # 建表：npx wrangler d1 migrations apply kandifu-db --remote（worker/migrations/0003_agent_jobs.sql）
 # 没设 BRIDGE_TOKEN 时，手机远程是关着的，别的功能不受影响。
 
+# 手机远程的文件回传（worker/src/agentfiles.js）：电脑上做出来的文件传到 R2，手机上点一下下载，7 天后自动删。
+# 部署前必须先有这个桶，否则 wrangler deploy 会报错：npx wrangler r2 bucket create kandifu-files
+# 建表：npx wrangler d1 migrations apply kandifu-db --remote（worker/migrations/0004_agent_files.sql）
+# 教程见 docs/r2-setup-guide.md。
+
 # 后端名字。部署后网址是 https://kandifu-worker.你的子域名.workers.dev
 name = "kandifu-worker"
 main = "src/index.js"
@@ -59,3 +64,8 @@ migrations_dir = "migrations"
 # 第二版：每分钟叫醒一次后端，发提醒、早安晚安、主动消息。
 [triggers]
 crons = ["* * * * *"]
+
+# 手机远程的文件回传：R2 文件仓库（先用 npx wrangler r2 bucket create kandifu-files 建好）。
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "kandifu-files"

@@ -47,6 +47,21 @@ export function createFakeCherry({ key = "test-key", agentId = "agent-1", root }
             s.error = "模型额度用完了";
           } else {
             fs.writeFileSync(path.join(s.ws, "结果.txt"), "做好了：" + s.content);
+            if (/LOCK/.test(s.content) && process.platform !== "win32") {
+              // 文件回传测试用：一个读不了的文件（模拟 Windows 上被别的程序占用）。
+              fs.writeFileSync(path.join(s.ws, "占用中.docx"), "locked");
+              fs.chmodSync(path.join(s.ws, "占用中.docx"), 0o000);
+            }
+            if (/BIG/.test(s.content)) {
+              // 文件回传测试用：一个 20MB 的大文件，外加不该被传的隐藏文件、办公软件临时文件、空文件。
+              const big = Buffer.alloc(20 * 1024 * 1024);
+              for (let i = 0; i < big.length; i += 4096) big[i] = (i / 4096) % 251;
+              fs.writeFileSync(path.join(s.ws, "期末复习（终稿）.pptx"), big);
+              fs.mkdirSync(path.join(s.ws, ".claude"), { recursive: true });
+              fs.writeFileSync(path.join(s.ws, ".claude", "session.json"), "{}");
+              fs.writeFileSync(path.join(s.ws, "~$临时.docx"), "tmp");
+              fs.writeFileSync(path.join(s.ws, "空的.txt"), "");
+            }
             s.status = "done";
             s.text = "我做好了「结果.txt」。";
           }
