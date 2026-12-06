@@ -1,0 +1,2 @@
+# Windows 的 .bat 必须保持 CRLF 换行，git 不要改它。
+*.bat -text
