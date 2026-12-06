@@ -41,7 +41,9 @@
 | `worker/src/proactive.js` | 第二版：到点提醒、早安晚安、主动消息（定时任务） |
 | `worker/src/schedule.js` | 第二版：时区、安静时段、「该不该主动说话」的规则 |
 | `worker/src/store.js` `secure.js` `push.js` | 第二版：数据库读写、云端人设加密、推送 |
-| `worker/migrations/` | 第二版：数据库（D1）的建表语句 |
+| `worker/src/agentjobs.js` | 手机远程的「信箱」：手机派的活放在这里，家里电脑上的小助手桥来取 |
+| `worker/src/agentfiles.js` | 手机远程的文件回传：电脑把做好的文件传到 R2，手机换一个 5 分钟有效的链接下载，7 天后自动删 |
+| `worker/migrations/` | 第二版：数据库（D1）的建表语句（`0004_agent_files.sql` 是文件回传的记录表） |
 | `worker/wrangler.toml` | 模型名、允许哪些网页调用（`ALLOWED_ORIGINS`） |
 | `manifest.webmanifest` | 手机「添加到主屏幕」时用的名字和样式 |
 | `start.bat` | Windows 双击启动 |
@@ -277,6 +279,21 @@ CORS 只限制「哪些网页能从浏览器调用」，拦不住别人直接请
 推送公钥 `VAPID_PUBLIC_KEY` 是公开的，写在 `wrangler.toml` 和 `js/config.js` 里，两处必须一样。Cloudflare 令牌需要额外的「Account → D1 → Edit」权限。
 
 本地测试：`.dev.vars` 里写 `PERSONA_KEY`、`VAPID_PRIVATE_KEY` 和 `DEV_TICK=1`，再 `npx wrangler d1 migrations apply kandifu-db --local`、`npx wrangler dev --local`。`DEV_TICK=1` 会打开 `/api/dev/tick?now=…`（模拟某个时间跑一次定时任务），**线上千万不要设**。测试：`npm test`（规则）和 `npm run test:local`（对着本机后端联调）。
+
+## 手机远程：文件传回手机
+
+电脑上的小助手做出来的文件（PPT、文档、图片……）会自动传回手机，卡片上出现「下载」按钮。
+
+- **怎么知道哪些是成果**：小助手桥在任务开始前给任务文件夹拍一张「快照」，做完再拍一张，新建和改过的文件就是成果。不用小助手配合，它把文件放在任务文件夹的哪一层都行。隐藏文件夹（`.` 开头）、办公软件的临时文件（`~$…`、`.tmp`）和空文件不传。
+- **限制**：每个文件最大 50MB，一件事最多 10 个、加起来最多 100MB。超出的不传，卡片上会说明，文件还在电脑上。
+- **放在哪、留多久**：Cloudflare R2（绑定名 `FILES`，桶名 `kandifu-files`），7 天后每分钟的定时任务会连文件带记录一起删掉。
+- **谁能下**：下载要先凭访问口令换一个 5 分钟有效的链接（`POST /api/agent/files/<id>/link`），链接带签名，没有口令的人拿不到。电脑上传只认 `BRIDGE_TOKEN`。
+- **iPhone 主屏幕里的网页**：直接打开下载链接会进到一个没有返回键的预览页，所以这种情况下按钮是「保存到手机」，走系统分享面板，选「存储到文件」。
+- **上线要多做的几步**：先在 Cloudflare 开通 R2 并建桶（`npx wrangler r2 bucket create kandifu-files`），再 `npx wrangler d1 migrations apply kandifu-db --remote`，最后 `npx wrangler deploy`、部署网页，电脑上换新版 `bridge\bridge.mjs`。Cloudflare 令牌要加「Account → Workers R2 Storage → Edit」。
+  一步步的教程：`docs/r2-setup-guide.md`。
+- 没开通 R2 时，手机远程照常用，只是文件不会传回来（卡片上会写明）。
+
+测试：`worker` 目录 `npm test`（含 `test-agentfiles.mjs`），`bridge` 目录 `npm test`（含 `test/upload.test.mjs`）。
 
 ## 常见问题
 

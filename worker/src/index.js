@@ -9,6 +9,7 @@ import { handleV2, afterChat, cloudReady } from "./v2.js";
 import { pushReady } from "./push.js";
 import { runTick } from "./proactive.js";
 import { handleAgentJobs, cleanupAgentJobs } from "./agentjobs.js";
+import { handleAgentFiles, cleanupAgentFiles } from "./agentfiles.js";
 import { IMAGE_MARK, MAX_IMAGE_BODY, TOO_BIG_IMAGE, buildMockImageReply, pickLatestImage, withImage } from "../image.js";
 
 // 允许哪些网页来调用后端：由 wrangler.toml 里的 ALLOWED_ORIGINS 决定（逗号隔开）。
@@ -616,6 +617,10 @@ export default {
     if (fitness) return fitness;
     const v2 = await handleV2(request, env, url, origin, json);
     if (v2) return v2;
+    // 手机远程的文件回传：电脑上传（/bridge/jobs/<id>/files）、手机换链接（/api/agent/files/<id>/link）、下载（/files/<id>）。
+    // 要排在下面的信箱前面，因为信箱会把 /bridge/ 下不认识的地址都答成 404。
+    const agentFiles = await handleAgentFiles(request, env, url, origin, json, { corsHeaders });
+    if (agentFiles) return agentFiles;
     // 手机远程派活的信箱：/api/agent/*（网页，上面已过访问口令）和 /bridge/*（家里电脑，只认 BRIDGE_TOKEN）。
     const agentJobs = await handleAgentJobs(request, env, url, origin, json, {
       waitUntil: ctx && ctx.waitUntil ? (promise) => ctx.waitUntil(promise) : null,
@@ -629,5 +634,7 @@ export default {
     const now = event.scheduledTime || Date.now();
     ctx.waitUntil(runTick(env, now));
     ctx.waitUntil(cleanupAgentJobs(env, now).catch((err) => console.log("agent cleanup", err && err.message)));
+    // 超过 7 天的回传文件：先删 R2 里的，再删记录。
+    ctx.waitUntil(cleanupAgentFiles(env, now).catch((err) => console.log("agent files cleanup", err && err.message)));
   },
 };

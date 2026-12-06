@@ -4,6 +4,7 @@
 // Worker 自己从不执行任务，只是存取。
 
 import { sendToAll } from "./push.js";
+import { listJobFiles, resetAgentFilesSchemaCache } from "./agentfiles.js";
 
 export const JOB_STATUSES = ["pending", "claimed", "done", "canceled", "failed"];
 const ID = /^[A-Za-z0-9-]{8,64}$/;
@@ -19,6 +20,7 @@ export const BRIDGE_ONLINE_MS = 30 * 1000;
 let schemaReady = false;
 export function resetAgentSchemaCache() {
   schemaReady = false;
+  resetAgentFilesSchemaCache();
 }
 
 async function ensureSchema(env) {
@@ -56,6 +58,18 @@ export async function tokenMatches(given, expected) {
   let diff = 0;
   for (let i = 0; i < a.length; i += 1) diff |= a[i] ^ b[i];
   return diff === 0;
+}
+
+// 结果存成 JSON 文本，最多约 12000 字。太长时只把「answer」截短，保证存进去的仍然是完整的 JSON。
+export const MAX_RESULT_CHARS = 12000;
+export function fitResult(result) {
+  const copy = { ...result };
+  let text = JSON.stringify(copy);
+  if (text.length > MAX_RESULT_CHARS && typeof copy.answer === "string") {
+    copy.answer = copy.answer.slice(0, Math.max(0, copy.answer.length - (text.length - MAX_RESULT_CHARS) - 20)) + "…";
+    text = JSON.stringify(copy);
+  }
+  return text.length > MAX_RESULT_CHARS ? JSON.stringify({ status: copy.status || "done", answer: String(copy.answer || "").slice(0, 2000) }) : text;
 }
 
 function cleanTask(value) {
@@ -176,7 +190,7 @@ export async function handleAgentJobs(request, env, url, origin, json, { now = D
       const data = await readBody(request);
       if (!data) return json({ error: "结果太长或不是 JSON。" }, 400, origin);
       const status = data.status === "done" ? "done" : "failed";
-      const result = JSON.stringify(data.result && typeof data.result === "object" ? data.result : { status }).slice(0, 8000);
+      const result = fitResult(data.result && typeof data.result === "object" ? data.result : { status });
       const res = await env.DB.prepare(
         "UPDATE agent_jobs SET status = ?2, result = ?3, updated_at = ?4 WHERE id = ?1 AND status = 'claimed'",
       )
@@ -221,7 +235,11 @@ export async function handleAgentJobs(request, env, url, origin, json, { now = D
   if (match && ID.test(match[1])) {
     const row = await getJob(env, match[1]);
     if (!row) return json({ error: "没有这个任务。" }, 404, origin);
-    if (method === "GET" && !match[2]) return json(publicJob(row, await lastSeen(env), now), 200, origin);
+    if (method === "GET" && !match[2]) {
+      // outputs：这件事做出来、已经传到线上（R2）的文件，手机据此显示下载按钮。
+      const outputs = await listJobFiles(env, row.id);
+      return json({ ...publicJob(row, await lastSeen(env), now), outputs }, 200, origin);
+    }
     if (method === "POST" && match[2]) {
       // 只能取消还没被电脑取走的；已经在电脑上做了的停不下来。
       const res = await env.DB.prepare(

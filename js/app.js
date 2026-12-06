@@ -786,7 +786,8 @@ function agentNode(message) {
     const labels = { declined: "已取消，没有动你的电脑", running: card.progress || "正在让小助手做事…" };
     progress.textContent = labels[card.status] || card.progress || "";
     box.appendChild(progress);
-    if (card.files && card.files.length) {
+    // 已经传回手机的文件有自己的下载区（agent-remote.js）；没传回来的，只列出电脑上的新文件名。
+    if (card.files && card.files.length && !(card.outputs && card.outputs.length)) {
       const files = document.createElement("p");
       files.className = "agent-files";
       files.textContent = "新文件：" + card.files.join("、");

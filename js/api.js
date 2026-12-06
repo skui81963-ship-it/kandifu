@@ -163,5 +163,10 @@ const StudyApi = (() => {
     return agentJobCall(url, accessCode, "/api/agent/jobs/" + encodeURIComponent(id) + "/cancel", "POST", {});
   }
 
-  return { chat, health, bridgeToken, bridgeStart, bridgeJob, agentJobCreate, agentJobGet, agentJobCancel };
+  // 电脑传回来的文件：先凭访问口令换一个 5 分钟有效的下载链接（返回 { url, file }），再打开这个链接下载。
+  function agentFileLink(url, accessCode, id) {
+    return agentJobCall(url, accessCode, "/api/agent/files/" + encodeURIComponent(id) + "/link", "POST", {});
+  }
+
+  return { chat, health, bridgeToken, bridgeStart, bridgeJob, agentJobCreate, agentJobGet, agentJobCancel, agentFileLink };
 })();

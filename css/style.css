@@ -1316,6 +1316,25 @@ code {
 .agent-actions .btn { min-width: 84px; }
 .agent-card:not(.confirm) .agent-task { max-height: 72px; font-size: 0.9rem; }
 
+/* 手机远程：电脑做出来、传回手机的文件 */
+.agent-outputs { margin-top: 10px; }
+.agent-out-title { font-size: 0.88rem; color: var(--muted); margin-bottom: 6px; }
+.agent-out {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-top: 6px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.7);
+}
+.agent-out-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.agent-out-name { word-break: break-all; font-weight: 600; }
+.agent-out-size, .agent-out-gone { color: var(--muted); font-size: 0.85rem; }
+.agent-out-btns { display: flex; gap: 10px; flex-wrap: wrap; }
+.agent-out-btns .btn { min-width: 96px; min-height: 44px; }
+.agent-out-note { color: var(--danger); }
+
 /* 手机远程：排队等家里电脑、电脑在做、电脑好像没开 */
 .agent-card.queued .agent-progress::before,
 .agent-card.claimed .agent-progress::before {
