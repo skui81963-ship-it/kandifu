@@ -15,6 +15,7 @@ fi
 cleanup() {
   if [ -n "$WORKER_PID" ]; then kill "$WORKER_PID" 2>/dev/null; fi
   if [ -n "$WEB_PID" ]; then kill "$WEB_PID" 2>/dev/null; fi
+  if [ -n "$BRIDGE_PID" ]; then kill "$BRIDGE_PID" 2>/dev/null; fi
 }
 trap cleanup INT TERM EXIT
 
@@ -22,6 +23,13 @@ trap cleanup INT TERM EXIT
 export CLOUDFLARE_CF_FETCH_ENABLED=false
 (cd worker && npm run dev) &
 WORKER_PID=$!
+# 小助手桥：只在本机 127.0.0.1:8790 上，网页里点了「确认」才会叫本机的 AI 助手干活。
+if [ -f bridge/config.json ]; then
+  (cd bridge && node bridge.mjs) &
+  BRIDGE_PID=$!
+else
+  echo "还没有 bridge/config.json。请先复制 bridge/config.cherry.example.json 为 config.json，自己填好密钥和智能体 id 后再开桥。"
+fi
 python3 -m http.server 5500 &
 WEB_PID=$!
 
