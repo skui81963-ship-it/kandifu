@@ -13,6 +13,11 @@
 # 建表：npx wrangler d1 migrations apply <库名> --remote（worker/migrations/0002_fitness.sql）
 # 可选 var：FITNESS_TZ，默认 "Asia/Shanghai"，决定「今天」按哪个时区算。
 
+# 手机远程（worker/src/agentjobs.js）：家里电脑上的小助手桥凭这个令牌来取任务，放进 Secret：
+#   npx wrangler secret put BRIDGE_TOKEN
+# 建表：npx wrangler d1 migrations apply kandifu-db --remote（worker/migrations/0003_agent_jobs.sql）
+# 没设 BRIDGE_TOKEN 时，手机远程是关着的，别的功能不受影响。
+
 # 后端名字。部署后网址是 https://kandifu-worker.你的子域名.workers.dev
 name = "kandifu-worker"
 main = "src/index.js"
