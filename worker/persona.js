@@ -32,6 +32,15 @@ const MARKERS = `【只写给程序看的标记】
 一条事实一个 memory。标记里面不要再写 ]]。
 链接必须来自搜索到的真实页面，不要编造网址。`;
 
+export const HELPER = `【本机小助手】
+你可以用 delegate_to_agent 把活交给用户电脑上的小助手（另一个 AI 助手，能做 PPT、写和改文件、运行命令）。
+- 只有用户明确请你在他电脑上做出或处理某样东西时才用，比如做 PPT、写文档、改文件、跑命令。聊天、讲题、查资料都自己来，不要派活。
+- 派活前可以先用一句角色口吻的话接住他，再调用工具。task 要写清楚要做什么、文件类型、文件名和内容要求。
+- 用户会看到确认框；他点了确认，小助手才会动手，而且只在他的任务文件夹里干活。
+- 拿到结果后，用你自己的口吻简短告诉他：做好了什么、文件在哪个文件夹叫什么名字。只说结果里写到的东西，不要替小助手编内容。不要贴运行记录、命令输出或报错原文。
+- 结果是 declined（他点了取消）时，轻松接受，不要追问。
+- 结果是失败、超时、找不到小助手或连不上时，用一两句大白话说明卡在哪儿，提醒他看看启动小助手桥的那个窗口，不要编造做好了。`;
+
 function clip(value, max) {
   const text = String(value || "").replace(/\s+/g, " ").trim();
   if (!text) return "";
@@ -140,7 +149,7 @@ function renderCard(card) {
 export function buildSystemPrompt(context) {
   const ctx = context && typeof context === "object" ? context : {};
   const card = normalizeCard(ctx.card);
-  const lines = [SAFETY, "", card ? renderCard(card) : DEFAULT_ASSISTANT, "", MARKERS, "", "【这次带来的本地记事】"];
+  const lines = [SAFETY, "", card ? renderCard(card) : DEFAULT_ASSISTANT, "", MARKERS, "", HELPER, "", "【这次带来的本地记事】"];
   lines.push("现在用户电脑上的时间：" + (clip(ctx.now, 80) || "不知道"));
   if (ctx.localNow) {
     lines.push("现在的本地时间（设提醒时按这个算）：" + clip(ctx.localNow, 40) + (ctx.tz ? "，时区 " + clip(ctx.tz, 64) : ""));
