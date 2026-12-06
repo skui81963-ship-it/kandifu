@@ -4,6 +4,13 @@
 const MESSAGE_LIMIT = 200;
 
 let state = StudyStore.load();
+// 页面在小助手干活时被刷新：那张卡片等不到结果了，标成没做完。
+for (const message of state.messages) {
+  if (message.kind === "agent" && message.agent && message.agent.status === "running") {
+    message.agent.status = "failed";
+    message.agent.progress = "页面刷新了，没等到小助手的结果。去任务文件夹看看。";
+  }
+}
 let sending = false;
 let editing = null;
 let pendingAvatar = null;
@@ -355,6 +362,7 @@ function ensureGreeting() {
 }
 
 function messageNode(message) {
+  if (message.kind === "agent" && message.agent) return agentNode(message);
   const wrap = document.createElement("article");
   wrap.className = "msg " + (message.role === "user" ? "user" : "assistant");
   wrap.dataset.id = message.id;
@@ -370,6 +378,8 @@ function messageNode(message) {
   const bubble = document.createElement("div");
   bubble.className = "bubble" + (message.pending ? " pending" : "") + (message.kind === "reminder-set" ? " reminder-set" : "");
   bubble.innerHTML = renderRich(message.content || "");
+  const picture = typeof KandifuImage !== "undefined" && KandifuImage.bubbleContent(message);
+  if (picture) bubble.prepend(picture);
   if (message.kind === "reminder-set" && message.reminderId && !message.undone) {
     const undo = document.createElement("button");
     undo.type = "button";
@@ -495,19 +505,52 @@ function applySideEffects(parsed, citations) {
   return { memories, notes };
 }
 
-async function sendUserText(text, intent) {
+async function sendUserText(text, intent, image) {
   const clean = text.trim();
-  if (!clean || sending) return;
-  sending = true;
-  document.getElementById("send").disabled = true;
+  if ((!clean && !image) || sending) return;
   pushMessage({
     id: crypto.randomUUID(),
     role: "user",
     content: clean,
     createdAt: Date.now(),
     sources: [],
+    // 图片：聊天记录里只留一张小缩略图，原图只随这一次请求发出去。
+    ...(image ? { hasImage: true, thumb: image.thumb } : {}),
   });
+  if (image) KandifuImage.trimThumbs(state.messages);
+  await streamReply({ intent, image: image && image.dataUrl });
+}
+
+// 发给后端的聊天记录。确认卡片不算聊天；续接时，那句派活前的话由 toolResult 带上，这里跳过。
+function historyFor(skipIds) {
+  return state.messages
+    .filter(
+      (message) =>
+        message.kind !== "error" &&
+        message.kind !== "agent" &&
+        message.kind !== "reminder-set" &&
+        !skipIds.includes(message.id) &&
+        ((message.content || "").trim() || message.hasImage),
+    )
+    .slice(-16)
+    // 发过图的发言，在历史里只留文字加一个 [图片] 占位，真图只给最新一轮（见 streamReply）。
+    .map((message) => ({ role: message.role, content: message.hasImage ? ((message.content || "") + " [图片]").trim() : message.content }));
+}
+
+// 让她说一段话。toolResult 有值时，是小助手做完（或取消）以后接着说。
+async function streamReply({ intent, toolResult, skipIds = [], image } = {}) {
+  sending = true;
+  document.getElementById("send").disabled = true;
   const replyId = crypto.randomUUID();
+  const history = historyFor(skipIds);
+  // 只有这一轮刚发的图是真图：挂在最后一条用户发言上，并去掉占位。
+  if (image) {
+    const last = history[history.length - 1];
+    if (last && last.role === "user") {
+      last.content = last.content.replace(/\s*\[图片\]$/, "");
+      last.image = image;
+    }
+  }
   pushMessage({
     id: replyId,
     role: "assistant",
@@ -519,13 +562,9 @@ async function sendUserText(text, intent) {
   renderChat();
   setStatus("正在回复…");
 
-  const history = state.messages
-    .filter((message) => message.kind !== "error" && message.kind !== "reminder-set" && message.id !== replyId && message.content.trim())
-    .slice(-16)
-    .map((message) => ({ role: message.role, content: message.content }));
-
   let raw = "";
   let citations = [];
+  let confirm = null;
   try {
     await StudyApi.chat({
       url: workerBase(),
@@ -535,6 +574,7 @@ async function sendUserText(text, intent) {
       context: buildContext(intent),
       card: StudyCard.forRequest(currentCard()),
       cloud: KandifuCloud.cloudOn(),
+      toolResult,
       onEvent(event) {
         if (event.type === "delta") {
           raw += event.text || "";
@@ -549,6 +589,8 @@ async function sendUserText(text, intent) {
           updateBubble(replyId);
         } else if (event.type === "status" && event.text) {
           setStatus(event.text);
+        } else if (event.type === "agent_confirm" && event.pending) {
+          confirm = event;
         } else if (event.type === "done") {
           citations = (event.citations || []).map(safeUrl).filter(Boolean);
         } else if (event.type === "error") {
@@ -560,8 +602,30 @@ async function sendUserText(text, intent) {
     if (window.KandifuFitness) window.KandifuFitness.logMarkers(raw);
     const message = state.messages.find((item) => item.id === replyId);
     message.pending = false;
-    message.content = parsed.text || "……我好像没说出来。再说一次？";
     message.sources = citations;
+    if (confirm) {
+      // 她想让小助手动手：留下她那句话（如果有），再放一张确认卡片，等你点。
+      message.content = parsed.text;
+      if (!message.content) state.messages = state.messages.filter((item) => item.id !== replyId);
+      pushMessage({
+        id: crypto.randomUUID(),
+        role: "assistant",
+        kind: "agent",
+        content: "",
+        createdAt: Date.now(),
+        sources: [],
+        agent: {
+          status: "confirm",
+          task: String(confirm.task || ""),
+          subdir: String(confirm.subdir || ""),
+          pending: confirm.pending,
+          preambleId: message.content ? replyId : "",
+          progress: "",
+        },
+      });
+    } else {
+      message.content = parsed.text || "……我好像没说出来。再说一次？";
+    }
     const added = applySideEffects(parsed, citations);
     persist();
     if (parsed.reminders.length) setRemindersFromChat(parsed.reminders);
@@ -572,7 +636,8 @@ async function sendUserText(text, intent) {
     if (added.memories && added.notes) toast("已记到记忆里，也整理了一条笔记");
     else if (added.memories) toast("已记到记忆里");
     else if (added.notes) toast("已整理成笔记");
-    await refreshStatus();
+    if (confirm) setStatus("等你确认");
+    else await refreshStatus();
   } catch (err) {
     const message = state.messages.find((item) => item.id === replyId);
     const partial = visibleStreaming(raw);
@@ -594,6 +659,143 @@ async function sendUserText(text, intent) {
     sending = false;
     document.getElementById("send").disabled = false;
   }
+}
+
+function bridgeBase() {
+  return ((window.STUDY_CONFIG && window.STUDY_CONFIG.bridgeUrl) || "http://127.0.0.1:8790").replace(/\/$/, "");
+}
+
+function agentMessage(id) {
+  return state.messages.find((item) => item.id === id && item.kind === "agent");
+}
+
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// 确认卡片上的两个按钮。
+async function answerAgent(id, accepted) {
+  const message = agentMessage(id);
+  if (!message || message.agent.status !== "confirm" || sending) return;
+  const card = message.agent;
+  let result;
+  if (!accepted) {
+    card.status = "declined";
+    result = { status: "declined", note: "用户点了取消，没有执行。" };
+    persist();
+    renderChat();
+  } else {
+    sending = true;
+    document.getElementById("send").disabled = true;
+    card.status = "running";
+    card.progress = "正在让小助手做事…";
+    persist();
+    renderChat();
+    setStatus("小助手在干活");
+    // 先找本机的小助手桥；找不到（比如在手机上），就放进线上队列，让家里电脑来取。
+    const localToken = await StudyApi.bridgeToken(bridgeBase(), 1500).catch(() => "");
+    if (!localToken && window.KandifuAgentRemote && workerBase()) {
+      sending = false;
+      document.getElementById("send").disabled = false;
+      return window.KandifuAgentRemote.queue(id);
+    }
+    result = await runAgentJob(card, () => updateAgentCard(id), localToken);
+    card.status = result.status === "done" ? "done" : "failed";
+    card.progress = result.status === "done" ? "小助手做完了" : result.error || "没做成";
+    card.files = (result.files && result.files.created) || [];
+    persist();
+    renderChat();
+    sending = false;
+  }
+  const toolResult = { ...card.pending, output: JSON.stringify(result).slice(0, 8000) };
+  await streamReply({ toolResult, skipIds: card.preambleId ? [card.preambleId] : [] });
+}
+
+async function runAgentJob(card, onProgress, knownToken) {
+  const base = bridgeBase();
+  try {
+    const token = knownToken || (await StudyApi.bridgeToken(base));
+    const started = await StudyApi.bridgeStart(base, token, card.task, card.subdir);
+    for (;;) {
+      await sleepMs(1500);
+      const job = await StudyApi.bridgeJob(base, token, started.jobId);
+      if (job.status === "running") {
+        card.progress = "正在让小助手做事…" + (job.progress && job.progress !== "小助手开工了" ? "（" + job.progress + "）" : "");
+        onProgress();
+        continue;
+      }
+      return {
+        status: job.status,
+        answer: job.answer || "",
+        error: job.error || "",
+        exitCode: job.exitCode,
+        workspace: job.workspace,
+        files: job.files,
+      };
+    }
+  } catch (err) {
+    return { status: "failed", error: err.message, code: err.code || "" };
+  }
+}
+
+function updateAgentCard(id) {
+  const node = document.querySelector(`[data-id="${id}"] .agent-progress`);
+  const message = agentMessage(id);
+  if (node && message) node.textContent = message.agent.progress;
+  else renderChat();
+}
+
+function agentNode(message) {
+  const card = message.agent;
+  const wrap = document.createElement("article");
+  wrap.className = "msg assistant agent-msg";
+  wrap.dataset.id = message.id;
+  const box = document.createElement("div");
+  box.className = "agent-card " + card.status;
+  const title = document.createElement("div");
+  title.className = "agent-title";
+  title.textContent = card.status === "confirm" ? "要让小助手在电脑上做这件事吗？" : "交给小助手的事";
+  box.appendChild(title);
+  const task = document.createElement("p");
+  task.className = "agent-task";
+  task.textContent = card.task;
+  box.appendChild(task);
+  const note = document.createElement("p");
+  note.className = "agent-note";
+  note.textContent =
+    "点确认后，小助手可以在任务文件夹" + (card.subdir ? "里的「" + card.subdir + "」" : "") + "里新建、修改文件和运行命令。";
+  if (card.status === "confirm") box.appendChild(note);
+  if (card.status === "confirm") {
+    const row = document.createElement("div");
+    row.className = "agent-actions";
+    const no = document.createElement("button");
+    no.type = "button";
+    no.className = "btn ghost agent-no";
+    no.textContent = "取消";
+    no.addEventListener("click", () => answerAgent(message.id, false));
+    const yes = document.createElement("button");
+    yes.type = "button";
+    yes.className = "btn agent-yes";
+    yes.textContent = "确认";
+    yes.addEventListener("click", () => answerAgent(message.id, true));
+    row.append(no, yes);
+    box.appendChild(row);
+  } else {
+    const progress = document.createElement("p");
+    progress.className = "agent-progress";
+    const labels = { declined: "已取消，没有动你的电脑", running: card.progress || "正在让小助手做事…" };
+    progress.textContent = labels[card.status] || card.progress || "";
+    box.appendChild(progress);
+    if (card.files && card.files.length) {
+      const files = document.createElement("p");
+      files.className = "agent-files";
+      files.textContent = "新文件：" + card.files.join("、");
+      box.appendChild(files);
+    }
+    if (window.KandifuAgentRemote) window.KandifuAgentRemote.decorate(box, message);
+  }
+  wrap.appendChild(box);
+  return wrap;
 }
 
 function addPlan(scope, text) {
@@ -1027,9 +1229,11 @@ function bind() {
     event.preventDefault();
     const draft = document.getElementById("draft");
     const text = draft.value;
+    // 正在回复时 sendUserText 会直接放弃，这时别把待发的图取走。
+    const image = !sending && KandifuImage.has() ? KandifuImage.take() : null;
     draft.value = "";
     draft.style.height = "auto";
-    sendUserText(text, "chat");
+    sendUserText(text, "chat", image);
   });
 
   const draft = document.getElementById("draft");
@@ -1434,7 +1638,7 @@ function personaPayload() {
   if (!card) return null;
   const ctx = buildContext("chat");
   const messages = state.messages
-    .filter((message) => message.kind !== "error" && message.kind !== "reminder-set" && !message.pending && message.content.trim())
+    .filter((message) => message.kind !== "error" && message.kind !== "reminder-set" && message.kind !== "agent" && !message.pending && message.content.trim())
     .slice(-12)
     .map((message) => ({ role: message.role, content: message.content }));
   return { card, memories: ctx.memories, notes: ctx.notes, messages };
