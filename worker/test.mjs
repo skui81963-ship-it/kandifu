@@ -1,6 +1,6 @@
 // 不需要真钥匙。检查演示回复、跨域，以及转发给 xAI 的请求长什么样。
 import assert from "node:assert/strict";
-import worker, { buildMockReply, codeMatches } from "./src/index.js";
+import worker, { buildMockReply, codeMatches, DELEGATE_TOOL, resumeItems } from "./src/index.js";
 import { SAFETY } from "./persona.js";
 
 // 测试用的虚构网页地址，不是真的。
@@ -337,6 +337,140 @@ await check("第二版：没有数据库时健康检查说明 cloud 为 false，
 
 await check("第二版：有定时任务入口 scheduled()", async () => {
   assert.equal(typeof worker.scheduled, "function");
+});
+
+await check("她想派活时，后端不执行任何东西，只发确认事件并带上续接所需的内容", async () => {
+  const original = globalThis.fetch;
+  let captured = null;
+  globalThis.fetch = async (url, init) => {
+    captured = JSON.parse(init.body);
+    const call = {
+      type: "function_call",
+      call_id: "call_42",
+      name: "delegate_to_agent",
+      arguments: JSON.stringify({ task: "做一个三页的光合作用 PPT，文件名 光合作用.pptx", subdir: "ppt" }),
+    };
+    const frames = [
+      { type: "response.output_item.added", item: { type: "message" } },
+      { type: "response.output_text.delta", delta: "好呀，交给小助手。" },
+      { type: "response.output_item.added", item: { ...call, arguments: "" } },
+      { type: "response.output_item.done", item: call },
+      { type: "response.completed", response: { output: [call] } },
+    ];
+    const sse = frames.map((frame) => "data: " + JSON.stringify(frame) + "\n").join("\n");
+    return new Response(sse, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+  };
+  try {
+    const response = await worker.fetch(
+      request("/api/chat", {
+        method: "POST",
+        origin: "http://127.0.0.1:5500",
+        body: { messages: [{ role: "user", content: "帮我做一个三页的关于光合作用的PPT" }] },
+      }),
+      { XAI_API_KEY: "sk-test-secret" },
+    );
+    const events = await readEvents(response);
+    assert.ok(captured.tools.some((tool) => tool.type === "function" && tool.name === "delegate_to_agent"));
+    assert.ok(captured.tools.some((tool) => tool.type === "web_search"));
+    assert.match(captured.input[0].content, /本机小助手/);
+    const confirms = events.filter((event) => event.type === "agent_confirm");
+    assert.equal(confirms.length, 1);
+    const confirm = confirms[0];
+    assert.equal(confirm.call_id, "call_42");
+    assert.match(confirm.task, /光合作用/);
+    assert.equal(confirm.subdir, "ppt");
+    assert.equal(confirm.pending.preamble, "好呀，交给小助手。");
+    assert.equal(confirm.pending.name, "delegate_to_agent");
+    assert.equal(events.at(-1).type, "done");
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+await check("网页送回结果后，会把工具调用和结果一起续给 Responses API（store:false）", async () => {
+  const original = globalThis.fetch;
+  let captured = null;
+  globalThis.fetch = async (url, init) => {
+    captured = JSON.parse(init.body);
+    const sse = 'data: {"type":"response.output_text.delta","delta":"做好啦"}\n\n';
+    return new Response(sse, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+  };
+  const output = JSON.stringify({ status: "done", answer: "已生成", files: { created: ["ppt/光合作用.pptx"], modified: [] } });
+  try {
+    const response = await worker.fetch(
+      request("/api/chat", {
+        method: "POST",
+        origin: "http://127.0.0.1:5500",
+        body: {
+          messages: [{ role: "user", content: "帮我做一个三页的关于光合作用的PPT" }],
+          toolResult: {
+            call_id: "call_42",
+            name: "delegate_to_agent",
+            arguments: JSON.stringify({ task: "做 PPT", subdir: "ppt" }),
+            preamble: "好呀，交给小助手。",
+            output,
+          },
+        },
+      }),
+      { XAI_API_KEY: "sk-test-secret" },
+    );
+    const events = await readEvents(response);
+    assert.equal(events.filter((event) => event.type === "delta").map((event) => event.text).join(""), "做好啦");
+    assert.equal(captured.store, false);
+    const tail = captured.input.slice(-4);
+    assert.deepEqual(tail[0], { role: "user", content: "帮我做一个三页的关于光合作用的PPT" });
+    assert.deepEqual(tail[1], { role: "assistant", content: "好呀，交给小助手。" });
+    assert.equal(tail[2].type, "function_call");
+    assert.equal(tail[2].call_id, "call_42");
+    assert.equal(tail[2].name, "delegate_to_agent");
+    assert.equal(JSON.parse(tail[2].arguments).subdir, "ppt");
+    assert.deepEqual(tail[3], { type: "function_call_output", call_id: "call_42", output });
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+await check("工具结果格式不对时拒绝；只接受 delegate_to_agent", async () => {
+  for (const toolResult of [{}, { call_id: "x", name: "rm_rf", arguments: "{}", output: "" }, { call_id: "x", name: "delegate_to_agent", arguments: "{}" }]) {
+    const response = await worker.fetch(
+      request("/api/chat", {
+        method: "POST",
+        body: { messages: [{ role: "user", content: "你好" }], toolResult },
+      }),
+      { XAI_API_KEY: "sk-test-secret" },
+    );
+    assert.equal(response.status, 400);
+  }
+  assert.equal(DELEGATE_TOOL.parameters.required[0], "task");
+  const items = resumeItems({ call_id: "c", arguments: "{}", preamble: "", output: "o" });
+  assert.equal(items.length, 2);
+});
+
+await check("演示模式也能走完 派活 → 确认 → 汇报 / 取消", async () => {
+  const first = await worker.fetch(
+    request("/api/chat", { method: "POST", body: { messages: [{ role: "user", content: "帮我做一个三页的关于光合作用的PPT" }] } }),
+    { MOCK_DELAY_MS: "0" },
+  );
+  const confirm = (await readEvents(first)).find((event) => event.type === "agent_confirm");
+  assert.ok(confirm);
+  for (const [output, pattern] of [
+    [JSON.stringify({ status: "done", workspace: "D:/kandifu-tasks", files: { created: ["光合作用.pptx"] } }), /光合作用\.pptx/],
+    [JSON.stringify({ status: "declined" }), /先不动/],
+    [JSON.stringify({ status: "failed", error: "找不到小助手" }), /找不到小助手/],
+  ]) {
+    const response = await worker.fetch(
+      request("/api/chat", {
+        method: "POST",
+        body: { messages: [{ role: "user", content: "帮我做一个三页的关于光合作用的PPT" }], toolResult: { ...confirm.pending, output } },
+      }),
+      { MOCK_DELAY_MS: "0" },
+    );
+    const events = await readEvents(response);
+    assert.equal(events.some((event) => event.type === "agent_confirm"), false);
+    assert.match(events.filter((event) => event.type === "delta").map((event) => event.text).join(""), pattern);
+  }
+  const chat = await worker.fetch(request("/api/chat", { method: "POST", body: { messages: [{ role: "user", content: "早上好" }] } }), { MOCK_DELAY_MS: "0" });
+  assert.equal((await readEvents(chat)).some((event) => event.type === "agent_confirm"), false);
 });
 
 if (failed) {

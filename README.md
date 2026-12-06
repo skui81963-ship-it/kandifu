@@ -160,6 +160,8 @@ python3 -m http.server 5500
 
 2026 年 12 月的 [xAI 文档](https://docs.x.ai/developers/models)里，旗舰模型是 `grok-4.7`。联网搜索在 [Responses API](https://docs.x.ai/developers/tools/web-search)：`https://api.x.ai/v1/responses`，工具是 `web_search`。旧的 `/v1/chat/completions` 已不再提供联网搜索，所以这里不用它。模型名在 `worker/wrangler.toml` 的 `XAI_MODEL`。
 
+看图：聊天框旁的图片按钮可以发一张图（电脑选文件；iPhone 可拍照或选相册）。网页先把图缩到最长边 1600 像素、压成 1MB 以内的 JPEG，后端用 Responses API 的 `input_image`（[图片理解文档](https://docs.x.ai/docs/guides/image-understanding)）发给 `grok-4.7`，支持 JPEG、PNG、WebP。只有最新一轮带真图，更早的图在历史里变成 `[图片]`。图片不存服务器、不进日志；本地聊天记录里只留一张小缩略图（最近 30 张）。如果以后想换成别的看图模型，在 Worker 里设 `XAI_VISION_MODEL`，只对带图的那一轮生效。
+
 ## 上线到网上（Cloudflare）
 
 想在 iPhone 上随时用，就要放到网上：网页放在 Cloudflare Pages，后端放在 Cloudflare Worker。两个都有免费额度。本地用顺了再做这一步也不迟。

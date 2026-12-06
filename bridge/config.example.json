@@ -1,0 +1,20 @@
+{
+  "agentMode": "cli",
+  "agentCommand": "",
+  "args": [],
+  "output": "ndjson",
+  "workspace": "%USERPROFILE%\\Desktop\\kandifu-tasks",
+  "timeoutMinutes": 10,
+  "http": {
+    "baseUrl": "http://127.0.0.1:23333",
+    "apiKey": "",
+    "agentId": "",
+    "permissionMode": "auto",
+    "pollMs": 1500
+  },
+  "remote": {
+    "workerUrl": "",
+    "token": "",
+    "pollSeconds": 5
+  }
+}

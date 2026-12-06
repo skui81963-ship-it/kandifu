@@ -11,3 +11,8 @@ cards/
 # 系统杂物
 .DS_Store
 *.log
+
+# 小助手桥的暗号和本机配置，只留在自己电脑上。
+bridge/.token
+bridge/config.json
+bridge/bridge-token.txt

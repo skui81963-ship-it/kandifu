@@ -1259,3 +1259,76 @@ code {
 .reminder-undo { border: 0; background: transparent; color: var(--gold-deep); padding: 0; margin-left: 8px; font-size: 0.88rem; }
 #cloud-block .row > label { flex: 1; min-width: 120px; }
 #cloud-block input[type="time"], #cloud-block input[type="datetime-local"], #cloud-block input[type="number"] { min-height: 40px; }
+
+/* ================= iPhone：避开刘海和底部横条 ==========   「添加到主屏幕」后状态栏是透明的，页面会延伸到刘海下面，
+   所以头部要让出 env(safe-area-inset-top)。只改间距，不改手机版的样子。 */
+@media (max-width: 899px) {
+  .app {
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+  .app-header {
+    padding-top: max(14px, calc(env(safe-area-inset-top) + 6px));
+  }
+  /* 禁止输入框聚焦时 iOS 自动放大页面 */
+  input, textarea, select { font-size: 16px; }
+}
+
+/* 小助手确认卡片：玻璃质感，电脑版和手机版都用。 */
+.agent-msg { justify-content: center; }
+.agent-card {
+  width: min(100%, 460px);
+  margin: 4px auto;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: rgba(255, 252, 247, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  box-shadow: 0 10px 30px rgba(60, 40, 20, 0.16);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  backdrop-filter: blur(18px) saturate(1.4);
+}
+.agent-title { font-family: var(--serif); color: var(--gold-deep); font-weight: 600; }
+.agent-task {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.7);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow: auto;
+}
+.agent-note, .agent-files { margin: 6px 0 0; color: var(--muted); font-size: 0.88rem; }
+.agent-progress { margin: 6px 0 0; color: var(--ink); }
+.agent-card.running .agent-progress::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--gold);
+  animation: blink 1s steps(1) infinite;
+}
+.agent-card.failed .agent-progress { color: var(--danger); }
+.agent-card.declined { opacity: 0.75; }
+.agent-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 12px; }
+.agent-actions .btn { min-width: 84px; }
+.agent-card:not(.confirm) .agent-task { max-height: 72px; font-size: 0.9rem; }
+
+/* 手机远程：排队等家里电脑、电脑在做、电脑好像没开 */
+.agent-card.queued .agent-progress::before,
+.agent-card.claimed .agent-progress::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--gold-deep);
+  vertical-align: middle;
+  animation: agent-wait 1.4s ease-in-out infinite;
+}
+.agent-card.queued .agent-progress::before { background: var(--muted); }
+.agent-card.waiting .agent-progress { color: var(--muted); }
+@keyframes agent-wait { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }

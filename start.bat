@@ -1,20 +1,20 @@
 @echo off
-REM 双击这个文件：在自己电脑上打开学习搭档。钥匙不要写在这里。
+REM Double-click this file to start the local demo. No keys are stored here.
 cd /d "%~dp0"
 
 where node >nul 2>&1
 if errorlevel 1 (
-  echo 还没有 Node.js。请先安装 https://nodejs.org/ 再双击一次。
+  echo Node.js is not installed. Install it from https://nodejs.org/ and double-click this file again.
   pause
   exit /b 1
 )
 
 if not exist "worker\node_modules\" (
-  echo 第一次运行，正在安装后端工具...
+  echo First run: installing backend tools...
   pushd worker
   call npm install
   if errorlevel 1 (
-    echo 安装失败。
+    echo Install failed.
     popd
     pause
     exit /b 1
@@ -29,9 +29,16 @@ if not errorlevel 1 (
   set "PY=python"
 )
 
-rem 关掉 wrangler 启动时去 Cloudflare 取网络信息的步骤，国内网络下它会超时，导致网页显示「线断了」。
-start "学习搭档-后端" /D "%~dp0worker" cmd /k "set CLOUDFLARE_CF_FETCH_ENABLED=false&& npm run dev"
-start "学习搭档-网页" /D "%~dp0" cmd /k %PY% -m http.server 5500
+rem Turn off the wrangler Cloudflare request-info lookup; on some networks it hangs and the page says "disconnected".
+start "kandifu-backend" /D "%~dp0worker" cmd /k "set CLOUDFLARE_CF_FETCH_ENABLED=false&& npm run dev"
+rem Helper bridge: listens only on 127.0.0.1:8790. The page calls it only after you tap Confirm.
+rem If bridge\config.json has a "remote" block, the bridge also picks up jobs confirmed on the phone.
+if not exist "bridge\config.json" (
+  echo bridge\config.json not found. Copy bridge\config.cherry.example.json to config.json, fill in the key and agent id, then start again.
+) else (
+  start "kandifu-bridge" /D "%~dp0bridge" cmd /k node bridge.mjs
+)
+start "kandifu-web" /D "%~dp0" cmd /k %PY% -m http.server 5500
 timeout /t 3 /nobreak >nul
 start "" "http://127.0.0.1:5500"
-echo 已经尝试打开浏览器。关掉标题里带「学习搭档」的两个黑窗口，网站就会停。
+echo Browser opened. To stop, close the three "kandifu-..." windows.

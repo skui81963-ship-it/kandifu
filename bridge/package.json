@@ -1,0 +1,11 @@
+{
+  "name": "kandifu-bridge",
+  "private": true,
+  "version": "1.0.0",
+  "description": "只在本机运行的小助手桥：网页确认后，让本机的 AI 助手在固定文件夹里干活。",
+  "type": "module",
+  "scripts": {
+    "start": "node bridge.mjs",
+    "test": "node test/bridge.test.mjs && node test/http-mode.test.mjs && node test/remote-mode.test.mjs"
+  }
+}
