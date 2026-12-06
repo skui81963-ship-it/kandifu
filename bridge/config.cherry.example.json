@@ -1,0 +1,16 @@
+{
+  "agentMode": "http",
+  "workspace": "%USERPROFILE%\\Desktop\\kandifu-tasks",
+  "timeoutMinutes": 15,
+  "http": {
+    "baseUrl": "http://127.0.0.1:23333",
+    "apiKey": "把 Cherry 设置→统一网关里的 API 密钥粘到这里",
+    "agentId": "把 Cherry 智能体的 id 粘到这里",
+    "permissionMode": "auto"
+  },
+  "remote": {
+    "workerUrl": "https://kandifu-worker.kandifu.workers.dev",
+    "token": "",
+    "pollSeconds": 5
+  }
+}
