@@ -8,6 +8,8 @@ import { handleFitness, healthTokenBypass, fitnessPromptBlock } from "../fitness
 import { handleV2, afterChat, cloudReady } from "./v2.js";
 import { pushReady } from "./push.js";
 import { runTick } from "./proactive.js";
+import { handleAgentJobs, cleanupAgentJobs } from "./agentjobs.js";
+import { IMAGE_MARK, MAX_IMAGE_BODY, TOO_BIG_IMAGE, buildMockImageReply, pickLatestImage, withImage } from "../image.js";
 
 // 允许哪些网页来调用后端：由 wrangler.toml 里的 ALLOWED_ORIGINS 决定（逗号隔开）。
 // 没写这个变量时，只允许自己电脑上的 5500 端口。
@@ -20,6 +22,77 @@ function configure(env) {
     .map((item) => item.trim().replace(/\/$/, ""))
     .filter(Boolean);
   allowedOrigins = list;
+}
+
+// 让她把「在你电脑上做事」的活交给本机小助手。
+// 后端自己什么都不执行：只把她想派的活交给网页，等你点了确认、小助手做完，
+// 网页再把结果送回来，她接着说话。
+export const DELEGATE_TOOL = {
+  type: "function",
+  name: "delegate_to_agent",
+  description:
+    "把需要在用户电脑上动手的活交给本机的小助手（一个能做 PPT、写和改文件、运行命令的 AI 助手）。" +
+    "只有当用户明确请你在他电脑上做出或处理某样东西时才用，例如做 PPT、写文档、改文件、整理文件夹、运行命令。" +
+    "聊天、讲题、查资料、解释概念都不要用。用户会先看到确认框，确认后才会执行。" +
+    "结果里 status 为 queued_offline 表示用户在手机上确认了，但家里电脑没开，任务在排队，电脑开了会自动做；" +
+    "late 为 true 表示是之前排队的任务现在才做完。",
+  parameters: {
+    type: "object",
+    properties: {
+      task: {
+        type: "string",
+        description:
+          "交给小助手的完整任务说明，用简体中文写清楚：要做什么、文件类型和文件名、内容和页数要求。" +
+          "文件都保存在小助手的当前文件夹里。不要写用户的隐私信息。",
+      },
+      subdir: {
+        type: "string",
+        description: "可选。工作区里的子文件夹名，例如 ppt。不要用绝对路径或 ..。",
+      },
+    },
+    required: ["task"],
+  },
+};
+
+function parseDelegateArgs(raw) {
+  let args = {};
+  try {
+    args = typeof raw === "string" ? JSON.parse(raw || "{}") : raw || {};
+  } catch {
+    args = {};
+  }
+  const task = String(args.task || "").trim().slice(0, 4000);
+  const subdir = typeof args.subdir === "string" ? args.subdir.trim().slice(0, 100) : "";
+  return { task, subdir: /^[\w\u4e00-\u9fa5 .-]*$/.test(subdir) && !subdir.includes("..") ? subdir : "" };
+}
+
+// 网页送回来的「小助手结果」。只接受我们自己发出去的那种工具调用。
+function normalizeToolResult(value) {
+  if (!value || typeof value !== "object") return null;
+  const callId = String(value.call_id || "").slice(0, 200);
+  if (!callId || value.name !== "delegate_to_agent") return null;
+  const args = parseDelegateArgs(value.arguments);
+  if (!args.task) return null;
+  return {
+    call_id: callId,
+    arguments: JSON.stringify(args),
+    preamble: String(value.preamble || "").slice(0, 2000).trim(),
+    output: String(value.output || "").slice(0, 8000),
+  };
+}
+
+// 续上被确认框打断的那一轮：先放她当时说的话和工具调用，再放工具结果。
+export function resumeItems(toolResult) {
+  const items = [];
+  if (toolResult.preamble) items.push({ role: "assistant", content: toolResult.preamble });
+  items.push({
+    type: "function_call",
+    call_id: toolResult.call_id,
+    name: "delegate_to_agent",
+    arguments: toolResult.arguments,
+  });
+  items.push({ type: "function_call_output", call_id: toolResult.call_id, output: toolResult.output });
+  return items;
 }
 
 // 浏览器发来的 Origin 必须在名单里。
@@ -82,7 +155,9 @@ function sanitizeMessages(list) {
   const out = [];
   for (const message of list.slice(-20)) {
     if (!message || (message.role !== "user" && message.role !== "assistant")) continue;
-    const content = String(message.content || "").slice(0, 4000).trim();
+    let content = String(message.content || "").slice(0, 4000).trim();
+    // 带图的发言：图本身只在最后一轮才真的发给 xAI（见 image.js），这里只留文字或占位。
+    if (!content && message.image) content = IMAGE_MARK;
     if (!content) continue;
     out.push({ role: message.role, content });
   }
@@ -104,6 +179,30 @@ function mockNames(payload) {
 
 // 演示回复。没有真钥匙时，界面仍然能走完聊天、记忆和笔记。
 // 如果请求里带了角色卡，演示回复会用卡上的名字，方便检查导入是否生效。
+const MOCK_DELEGATE = /(做|写|生成).{0,12}(PPT|ppt|幻灯片|文档|表格)|改.{0,6}文件|(跑|运行).{0,4}命令/;
+
+// 演示模式下也走一遍「派活 → 确认 → 汇报」，方便不花钱检查界面。
+export function mockDelegate(payload) {
+  const messages = Array.isArray(payload.messages) ? payload.messages : [];
+  const last = [...messages].reverse().find((message) => message.role === "user");
+  const text = String(last?.content || "").trim();
+  if (!MOCK_DELEGATE.test(text)) return null;
+  return { call_id: "mock-" + Date.now(), task: text.slice(0, 400), subdir: "" };
+}
+
+export function buildMockResumeReply(toolResult) {
+  let result = {};
+  try {
+    result = JSON.parse(toolResult.output);
+  } catch {}
+  if (result.status === "declined") return "好，那就先不动你电脑上的东西。想做的时候再叫我。";
+  if (result.status === "queued_offline") return "家里电脑好像没开，小助手那边没人接。我先把这件事排着，电脑一开就会做；不想等了就在卡片上点取消。";
+  if (result.status !== "done") return `小助手那边没做成：${result.error || "不知道哪里卡住了"}。我们等会儿再试一次？`;
+  const files = (result.files && result.files.created) || [];
+  const where = files.length ? `放在 ${result.workspace || "工作区"} 里的 ${files.join("、")}` : `在 ${result.workspace || "工作区"} 里`;
+  return `做好啦，${where}。打开看看，哪里不满意告诉我。`;
+}
+
 export function buildMockReply(payload) {
   const messages = Array.isArray(payload.messages) ? payload.messages : [];
   const last = [...messages].reverse().find((message) => message.role === "user");
@@ -207,7 +306,26 @@ function sseResponse(origin, run) {
 }
 
 async function streamMock(payload, env, send) {
-  const reply = buildMockReply(payload);
+  if (!payload.toolResult && !payload.hasImage) {
+    const call = mockDelegate(payload);
+    if (call) {
+      send({ type: "delta", text: "好呀，这个我让小助手来做。" });
+      send({
+        type: "agent_confirm",
+        call_id: call.call_id,
+        task: call.task,
+        subdir: call.subdir,
+        pending: { call_id: call.call_id, name: "delegate_to_agent", arguments: JSON.stringify(call), preamble: "好呀，这个我让小助手来做。" },
+      });
+      send({ type: "done", citations: [] });
+      return;
+    }
+  }
+  const reply = payload.toolResult
+    ? buildMockResumeReply(payload.toolResult)
+    : payload.hasImage
+      ? buildMockImageReply(payload)
+      : buildMockReply(payload);
   const delay = Number(env.MOCK_DELAY_MS ?? 16);
   for (const piece of chunkText(reply, 8)) {
     send({ type: "delta", text: piece });
@@ -261,6 +379,7 @@ async function handleFrame(frame, send, setCitations, flow) {
   // 只把说出口的字送回去。思考过程不展示。
   if (event.type === "response.output_text.delta" && event.delta) {
     flow.sentText = true;
+    flow.text += String(event.delta);
     send({ type: "delta", text: String(event.delta) });
     return;
   }
@@ -275,17 +394,35 @@ async function handleFrame(frame, send, setCitations, flow) {
     if ((isSearch || isMessage) && flow.sentText) {
       send({ type: "reset" });
       flow.sentText = false;
+      flow.text = "";
     }
+    if (kind === "function_call") rememberCall(event.item, flow);
+    return;
+  }
+  if (event.type === "response.output_item.done" && event.item && event.item.type === "function_call") {
+    rememberCall(event.item, flow);
     return;
   }
   if (event.type === "response.completed") {
     setCitations(extractCitations(event.response));
+    const output = event.response && event.response.output;
+    if (Array.isArray(output)) {
+      for (const item of output) if (item && item.type === "function_call") rememberCall(item, flow);
+    }
     return;
   }
   if (event.type === "error" || event.error) {
     const message = (event.error && event.error.message) || event.message || "xAI 返回了错误";
     throw new Error(message);
   }
+}
+
+function rememberCall(item, flow) {
+  if (!item || item.name !== "delegate_to_agent" || !item.call_id) return;
+  // 流式时工具调用是一整块到的；如果先到的那次 arguments 还是空的，后面完整的会覆盖。
+  if (flow.call && flow.call.call_id === item.call_id && !item.arguments) return;
+  if (flow.call && flow.call.call_id !== item.call_id) return; // 一次只派一件活
+  flow.call = { call_id: String(item.call_id), arguments: String(item.arguments || "") };
 }
 
 async function relayUpstream(upstream, send) {
@@ -296,7 +433,7 @@ async function relayUpstream(upstream, send) {
   const setCitations = (next) => {
     citations = next;
   };
-  const flow = { sentText: false };
+  const flow = { sentText: false, text: "", call: null };
   while (true) {
     const { value, done } = await reader.read();
     if (done) break;
@@ -308,14 +445,33 @@ async function relayUpstream(upstream, send) {
     }
   }
   if (buffer.trim()) await handleFrame(buffer, send, setCitations, flow);
+  if (flow.call) {
+    const args = parseDelegateArgs(flow.call.arguments);
+    if (args.task) {
+      // 这一轮先停在这里。网页弹确认框，等结果回来再用 toolResult 接着问。
+      send({
+        type: "agent_confirm",
+        call_id: flow.call.call_id,
+        task: args.task,
+        subdir: args.subdir,
+        pending: {
+          call_id: flow.call.call_id,
+          name: "delegate_to_agent",
+          arguments: JSON.stringify(args),
+          preamble: flow.text.trim().slice(0, 2000),
+        },
+      });
+    }
+  }
   send({ type: "done", citations });
 }
 
 // 先连上 xAI，确认没有报错，再开始往浏览器里推字。
 // 这样钥匙失效时，网页能拿到明确的 JSON 错误，而不是一条半截的流。
-async function openLive(messages, context, env, origin) {
+async function openLive(messages, context, env, origin, toolResult, image) {
   const body = {
-    model: env.XAI_MODEL || "grok-4.7",
+    // 看图默认也用 grok-4.7（官方文档里它支持图片输入）。想换成别的看图模型，设 XAI_VISION_MODEL。
+    model: (image && env.XAI_VISION_MODEL) || env.XAI_MODEL || "grok-4.7",
     // 不把聊天存到 xAI 的服务器上。记录只留在用户自己的浏览器里。
     store: false,
     stream: true,
@@ -329,8 +485,13 @@ async function openLive(messages, context, env, origin) {
           timezone: "Asia/Shanghai",
         },
       },
+      DELEGATE_TOOL,
     ],
-    input: [{ role: "system", content: buildSystemPrompt(context) }, ...messages],
+    input: [
+      { role: "system", content: buildSystemPrompt(context) },
+      ...withImage(messages, image),
+      ...(toolResult ? resumeItems(toolResult) : []),
+    ],
   };
 
   let upstream;
@@ -358,12 +519,18 @@ async function handleChat(request, env, origin, ctx) {
   let payload;
   try {
     const raw = await request.text();
-    if (raw.length > 200000) return json({ error: "一次说得太长了。" }, 413, origin);
+    // 带图的请求可以大一些（图片在 image.js 里另外检查），文字部分的上限不变。
+    if (raw.length > MAX_IMAGE_BODY + 200000) {
+      return json({ error: raw.includes('"image"') ? TOO_BIG_IMAGE : "一次说得太长了。" }, 413, origin);
+    }
     payload = raw ? JSON.parse(raw) : {};
   } catch {
     return json({ error: "我没看懂这包数据。" }, 400, origin);
   }
 
+  const picked = pickLatestImage(payload.messages);
+  if (picked.error) return json({ error: picked.error.error }, picked.error.status, origin);
+  const image = picked.image;
   const messages = sanitizeMessages(payload.messages);
   if (!messages.length) return json({ error: "你还没说话。" }, 400, origin);
   const context = normalizeContext(payload.context);
@@ -376,11 +543,16 @@ async function handleChat(request, env, origin, ctx) {
     ctx.waitUntil(afterChat(env, payload, messages, context, Date.now()).catch((err) => console.log("afterChat", err && err.message)));
   }
   // 请求里 mock: true，或者服务器上根本没有钥匙，都走演示回复。
+  // 小助手做完（或你点了取消）以后，网页把结果放在 toolResult 里送回来。
+  const toolResult = payload.toolResult === undefined ? null : normalizeToolResult(payload.toolResult);
+  if (payload.toolResult !== undefined && !toolResult) {
+    return json({ error: "小助手的结果格式不对。" }, 400, origin);
+  }
   const useMock = payload.mock === true || !env.XAI_API_KEY;
   if (useMock) {
-    return sseResponse(origin, (send) => streamMock({ messages, context, card: context.card }, env, send));
+    return sseResponse(origin, (send) => streamMock({ messages, context, card: context.card, toolResult, hasImage: Boolean(image) }, env, send));
   }
-  return openLive(messages, context, env, origin);
+  return openLive(messages, context, env, origin, toolResult, image);
 }
 
 export default {
@@ -444,11 +616,18 @@ export default {
     if (fitness) return fitness;
     const v2 = await handleV2(request, env, url, origin, json);
     if (v2) return v2;
+    // 手机远程派活的信箱：/api/agent/*（网页，上面已过访问口令）和 /bridge/*（家里电脑，只认 BRIDGE_TOKEN）。
+    const agentJobs = await handleAgentJobs(request, env, url, origin, json, {
+      waitUntil: ctx && ctx.waitUntil ? (promise) => ctx.waitUntil(promise) : null,
+    });
+    if (agentJobs) return agentJobs;
     return json({ error: "没有这个地址。" }, 404, origin);
   },
 
   // Cloudflare 每分钟叫醒一次（wrangler.toml 里的 [triggers]）：发提醒、早安晚安、主动消息。
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(runTick(env, event.scheduledTime || Date.now()));
+    const now = event.scheduledTime || Date.now();
+    ctx.waitUntil(runTick(env, now));
+    ctx.waitUntil(cleanupAgentJobs(env, now).catch((err) => console.log("agent cleanup", err && err.message)));
   },
 };
