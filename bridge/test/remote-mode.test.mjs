@@ -20,6 +20,13 @@ function fakeMailbox() {
   const results = new Map();
   const log = [];
   const server = http.createServer(async (req, res) => {
+    if (req.method === "PUT") {
+      // 文件回传（details 见 upload.test.mjs）：这里只收下。
+      req.resume();
+      await new Promise((r) => req.on("end", r));
+      res.writeHead(201, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ ok: true, file: {} }));
+    }
     const chunks = [];
     for await (const c of req) chunks.push(c);
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
