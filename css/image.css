@@ -1,0 +1,84 @@
+/* 发图片：输入框旁的按钮、发送前的缩略图、聊天气泡里的图。只用 attach- / bubble-image 开头的类名。 */
+
+.attach-btn {
+  flex: none;
+  align-self: flex-end;
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.7);
+  color: var(--gold-deep);
+  cursor: pointer;
+}
+.attach-btn.has-image { background: var(--gold-deep); color: #fff; border-color: var(--gold-deep); }
+
+/* 预览条：夹在消息列表和输入框之间 */
+.attach-preview {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px 0;
+  background: rgba(255, 252, 247, 0.96);
+}
+.attach-preview[hidden] { display: none; }
+.attach-busy { color: var(--muted); font-size: 0.85rem; }
+.attach-thumb { position: relative; flex: none; }
+.attach-thumb img {
+  display: block;
+  width: 72px;
+  height: 72px;
+  object-fit: cover;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+}
+.attach-remove {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(60, 40, 20, 0.85);
+  color: #fff;
+  font-size: 16px;
+  line-height: 24px;
+  text-align: center;
+  cursor: pointer;
+}
+/* 点按区域扩到 44px，手指好按 */
+.attach-remove::after { content: ""; position: absolute; inset: -10px; }
+
+/* 聊天气泡里的图 */
+.bubble-image {
+  display: block;
+  max-width: 100%;
+  width: 200px;
+  height: auto;
+  border-radius: 12px;
+  margin: 0 0 6px;
+}
+.bubble-image:last-child { margin-bottom: 0; }
+.bubble-image.missing {
+  width: auto;
+  color: var(--muted);
+  font-size: 0.9em;
+}
+
+@media (min-width: 900px) {
+  #page-chat .attach-preview { background: rgba(255, 255, 255, 0.28); }
+  #page-chat .attach-btn { background: rgba(255, 255, 255, 0.7); }
+  #page-chat .attach-btn.has-image { background: var(--gold-deep); }
+}
+
+@media (max-width: 899px) {
+  #page-chat .attach-btn { width: 44px; height: 44px; }
+  #page-chat .attach-preview { padding: 8px 14px 0; background: rgba(255, 252, 247, 0.9); }
+}
