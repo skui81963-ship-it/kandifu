@@ -6,6 +6,6 @@
   "type": "module",
   "scripts": {
     "start": "node bridge.mjs",
-    "test": "node test/bridge.test.mjs && node test/http-mode.test.mjs && node test/remote-mode.test.mjs"
+    "test": "node test/bridge.test.mjs && node test/http-mode.test.mjs && node test/remote-mode.test.mjs && node test/upload.test.mjs"
   }
 }
