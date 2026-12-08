@@ -528,12 +528,13 @@ function greetName() {
 function pickGreeting(hour) {
   const { user, buddy } = greetName();
   const who = user ? user + "，" : "";
-  if (hour < 5) return `${who}还没睡呀。我是${buddy}。如果眼睛已经酸了，今天就到这儿。`;
-  if (hour < 11) return `${who}早上好。我是${buddy}。今天想先看一小块吗？`;
-  if (hour < 14) return `${who}中午好。我是${buddy}。吃饭了再学，会更清醒一点。`;
-  if (hour < 18) return `${who}下午好。我是${buddy}。今天的计划还剩哪一条？`;
-  if (hour < 23) return `${who}晚上好。我是${buddy}。想说说今天学了什么，还是先休息？`;
-  return `${who}还没睡呀。我是${buddy}。要是还想学，就只看一小段，然后去睡觉。`;
+  // 只打个招呼，不提学习、不问计划（用户的决定：去掉学习提醒，也不管计划）。
+  if (hour < 5) return `${who}还没睡呀。我是${buddy}。`;
+  if (hour < 11) return `${who}早上好。我是${buddy}。`;
+  if (hour < 14) return `${who}中午好。我是${buddy}。`;
+  if (hour < 18) return `${who}下午好。我是${buddy}。`;
+  if (hour < 23) return `${who}晚上好。我是${buddy}。`;
+  return `${who}还没睡呀。我是${buddy}。`;
 }
 
 // 打开页面时按本地时间问一声。这是网页自己说的，不请求后端，所以不花钱。
@@ -678,16 +679,13 @@ function updateBubble(id) {
 }
 
 function buildContext(intent) {
-  const today = todayStr();
-  const openPlans = state.plans.filter((plan) => !plan.done && (plan.scope === "weekly" || plan.date === today));
+  // 计划表只是你自己用的清单：不再发给她，她也不盯计划、不催学习。
   return {
     now: new Date().toLocaleString("zh-CN", { hour12: false }),
     localNow: KandifuCloud.localNow(),
     tz: KandifuCloud.timeZone(),
     intent: intent === "quiz" ? "quiz" : "chat",
-    studiedALot: state.checkins.filter((item) => item.date === today).length >= 4,
     memories: state.memories.slice(-20).map((item) => item.text),
-    plans: openPlans.map((plan) => (plan.scope === "weekly" ? "本周：" : "今天：") + plan.text),
     notes: state.notes.slice(-8).map((note) => {
       const link = note.sources && note.sources.length ? " 来源 " + note.sources.join(" ") : "";
       return `${note.title}：${note.body}${link}`;
