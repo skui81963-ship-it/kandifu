@@ -609,7 +609,9 @@ async function openGemini(request, messages, context, env, origin, toolResult, i
       state.safety = "none";
       continue;
     }
-    if (state.search && (classified.kind === "search" || classified.kind === "other")) {
+    // 免费档带上 Google 联网搜索时，Google 回的是 429「额度用完」，跟真的额度用完长得一样。
+    // 所以 429 也先去掉搜索再试一次；如果还是 429，就是真的额度问题，照常提示。
+    if (state.search && (classified.kind === "search" || classified.kind === "other" || classified.kind === "quota")) {
       state.search = false;
       continue;
     }
