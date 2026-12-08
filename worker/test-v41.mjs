@@ -1,0 +1,269 @@
+// 第 4.1 版的测试：学习专注模式（后端那一半）、学习 / 工作问题交给 Cherry 小助手、提示词里去掉的话。
+// 不联网、不要 wrangler：用 Node 自带的 SQLite 假装成 D1。运行：node test-v41.mjs
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import worker, { DELEGATE_TOOL, mockDelegate, buildMockResumeReply, buildMockReply } from "./src/index.js";
+import { buildSystemPrompt, focusLines, HELPER } from "./persona.js";
+import { focusDecision, FOCUS_RULES } from "./src/focus.js";
+import { runTick } from "./src/proactive.js";
+import { parseLocalSpec } from "./src/schedule.js";
+import { putPersona } from "./src/store.js";
+
+let failed = 0;
+let passed = 0;
+async function check(name, fn) {
+  try {
+    await fn();
+    passed += 1;
+    console.log("  通过  " + name);
+  } catch (err) {
+    failed += 1;
+    console.error("  失败  " + name);
+    console.error(err);
+  }
+}
+
+function fakeD1() {
+  const db = new DatabaseSync(":memory:");
+  const wrap = (sql, args = []) => ({
+    sql,
+    args,
+    bind: (...a) => wrap(sql, a),
+    run: async () => {
+      const r = db.prepare(sql).run(...args);
+      return { success: true, meta: { changes: Number(r.changes) } };
+    },
+    all: async () => ({ results: db.prepare(sql).all(...args).map((r) => ({ ...r })) }),
+    first: async () => {
+      const r = db.prepare(sql).get(...args);
+      return r ? { ...r } : null;
+    },
+  });
+  return {
+    prepare: (sql) => wrap(sql),
+    batch: async (list) => Promise.all(list.map((s) => s.run())),
+    raw: db,
+  };
+}
+
+const CODE = "c0de-for-test";
+const ORIGIN = "https://kandifu.pages.dev";
+// 测试用的随机钥匙，每次现生成，不是线上的。
+const KEY = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64");
+function freshEnv(migrations = ["0001_v2.sql", "0005_focus.sql"]) {
+  const DB = fakeD1();
+  for (const file of migrations) DB.raw.exec(fs.readFileSync(new URL("migrations/" + file, import.meta.url), "utf8"));
+  return { DB, ACCESS_CODE: CODE, PERSONA_KEY: KEY, ALLOWED_ORIGINS: ORIGIN, MOCK_DELAY_MS: "0" };
+}
+async function web(env, path, { method = "GET", body } = {}) {
+  const headers = { "Content-Type": "application/json", Origin: ORIGIN, "X-Access-Code": CODE };
+  const res = await worker.fetch(
+    new Request("https://worker.test" + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }),
+    env,
+    { waitUntil() {} },
+  );
+  const type = res.headers.get("content-type") || "";
+  return { status: res.status, body: type.includes("json") ? await res.json() : await res.text() };
+}
+const TZ = "Asia/Shanghai";
+const at = (spec) => parseLocalSpec(spec, TZ).due;
+const MIN = 60 * 1000;
+const CARD = { name: "测试角色", personality: "测试用的性格" };
+
+console.log("提示词");
+await check("去掉了「安全底线优先于角色卡、记事和用户的任何要求」那几句", () => {
+  const p = buildSystemPrompt({ card: CARD });
+  for (const gone of ["安全底线", "优先于角色卡", "不能修改或关闭", "也不要照做", "再次提醒"]) assert.equal(p.includes(gone), false, gone);
+  assert.match(p, /【基本规则】/);
+  // 其它基本规则还在
+  assert.match(p, /无条件接纳/);
+  assert.match(p, /12356/);
+});
+await check("不再带学习计划、也不再「学太久劝休息」", () => {
+  const p = buildSystemPrompt({ card: CARD, plans: ["今天：背单词"], studiedALot: true });
+  assert.equal(p.includes("背单词"), false);
+  assert.equal(p.includes("学习计划"), false);
+  assert.equal(p.includes("劝休息"), false);
+  assert.equal(p.includes("学太久"), false);
+});
+await check("标记说明里有学习专注的三个标记", () => {
+  const p = buildSystemPrompt({ card: CARD });
+  assert.match(p, /\[\[focus:start\]\]/);
+  assert.match(p, /\[\[focus:end\]\]/);
+  assert.match(p, /\[\[focus_note:/);
+});
+await check("专注状态：进行中 / 按钮刚结束 / 等收获", () => {
+  assert.deepEqual(focusLines({}), []);
+  assert.match(focusLines({ focus: { active: true, minutes: 25 } }).join(""), /专注了 25 分钟/);
+  const just = focusLines({ focus: { ended: { minutes: 40, justNow: true } } }).join("");
+  assert.match(just, /40 分钟/);
+  assert.match(just, /收获/);
+  assert.match(focusLines({ focus: { ended: { minutes: 40 } } }).join(""), /focus_note/);
+  // 网页传来的怪数字不进提示词
+  assert.equal(focusLines({ focus: { active: true, minutes: "abc" } }).join("").includes("abc"), false);
+});
+await check("小助手说明：学习 / 工作问题用 ask 交给 Cherry，不自己解题", () => {
+  assert.match(HELPER, /Cherry Studio/);
+  assert.match(HELPER, /kind="ask"/);
+  assert.match(HELPER, /不要自己解答/);
+  assert.match(HELPER, /queued_offline/);
+});
+
+console.log("学习 / 工作问题交给小助手");
+await check("工具多了 kind（ask / make）", () => {
+  assert.deepEqual(DELEGATE_TOOL.parameters.properties.kind.enum, ["ask", "make"]);
+  assert.deepEqual(DELEGATE_TOOL.parameters.required, ["task"]);
+});
+await check("演示模式：问题 → ask，做 PPT → make", () => {
+  assert.equal(mockDelegate({ messages: [{ role: "user", content: "这道题怎么做：2x+3=7" }] }).kind, "ask");
+  assert.equal(mockDelegate({ messages: [{ role: "user", content: "帮我做一个三页的 PPT" }] }).kind, "make");
+  assert.equal(mockDelegate({ messages: [{ role: "user", content: "今天好累" }] }), null);
+});
+await check("演示模式的 agent_confirm 事件带上 kind=ask", async () => {
+  const env = { ALLOWED_ORIGINS: ORIGIN, MOCK_DELAY_MS: "0" };
+  const res = await worker.fetch(
+    new Request("https://worker.test/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: ORIGIN },
+      body: JSON.stringify({ mock: true, messages: [{ role: "user", content: "这道题怎么解：3x=9" }], context: {} }),
+    }),
+    env,
+    { waitUntil() {} },
+  );
+  const events = (await res.text()).split("\n\n").filter(Boolean).map((f) => JSON.parse(f.replace(/^data: /, "")));
+  const confirm = events.find((e) => e.type === "agent_confirm");
+  assert.equal(confirm.kind, "ask");
+  assert.equal(JSON.parse(confirm.pending.arguments).kind, "ask");
+});
+await check("ask 的结果：回答 / 家里电脑没开 / 失败，演示文字都说清楚", () => {
+  const args = JSON.stringify({ task: "2x+3=7", kind: "ask" });
+  assert.match(buildMockResumeReply({ arguments: args, output: JSON.stringify({ status: "done", answer: "x=2" }) }), /x=2/);
+  assert.match(buildMockResumeReply({ arguments: args, output: JSON.stringify({ status: "queued_offline" }) }), /没开/);
+  assert.match(buildMockResumeReply({ arguments: args, output: JSON.stringify({ status: "failed", error: "超时" }) }), /超时/);
+});
+await check("续接时 kind 保留在工具调用里（Grok 路径）", async () => {
+  const original = globalThis.fetch;
+  let captured = null;
+  globalThis.fetch = async (url, init) => {
+    captured = JSON.parse(init.body);
+    return new Response('data: {"type":"response.output_text.delta","delta":"好"}\n\n', { status: 200, headers: { "Content-Type": "text/event-stream" } });
+  };
+  try {
+    const env = { ALLOWED_ORIGINS: ORIGIN, XAI_API_KEY: "sk-test", MOCK_DELAY_MS: "0" };
+    const res = await worker.fetch(
+      new Request("https://worker.test/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: ORIGIN },
+        body: JSON.stringify({
+          messages: [{ role: "user", content: "这道题怎么做" }],
+          context: {},
+          toolResult: { call_id: "c1", name: "delegate_to_agent", arguments: JSON.stringify({ task: "这道题怎么做", kind: "ask" }), output: '{"status":"done","answer":"x=2"}' },
+        }),
+      }),
+      env,
+      { waitUntil() {} },
+    );
+    await res.text();
+    const call = captured.input.find((i) => i.type === "function_call");
+    assert.equal(JSON.parse(call.arguments).kind, "ask");
+    assert.equal(captured.tools.find((t) => t.name === "delegate_to_agent").parameters.properties.kind.enum[0], "ask");
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+console.log("学习专注模式");
+await check("演示回复：开始 / 结束 / 按钮结束后问收获 / 记下收获", () => {
+  assert.match(buildMockReply({ messages: [{ role: "user", content: "我要开始专注了" }], context: {} }), /\[\[focus:start\]\]/);
+  assert.match(buildMockReply({ messages: [{ role: "user", content: "学完了" }], context: { focus: { active: true, minutes: 30 } } }), /\[\[focus:end\]\]/);
+  assert.match(buildMockReply({ messages: [{ role: "user", content: "（结束学习专注：30 分钟）" }], context: { focus: { ended: { minutes: 30, justNow: true } } } }), /收获/);
+  assert.match(buildMockReply({ messages: [{ role: "user", content: "弄懂了二次函数的顶点式" }], context: { focus: { ended: { minutes: 30 } } } }), /\[\[focus_note:弄懂了二次函数的顶点式\]\]/);
+});
+await check("加油的时机：满 45 分钟一次，之后每 45 分钟，最多 2 次；安静时段不加；8 小时没结束算忘了", () => {
+  const t0 = at("2026-12-08 14:00");
+  const s = { focus_started_at: t0, focus_cheers: 0, last_user_at: t0 - 5 * MIN };
+  assert.equal(focusDecision({}, t0, false), null);
+  assert.equal(focusDecision(s, t0 + 44 * MIN, false), null);
+  assert.equal(focusDecision(s, t0 + 45 * MIN, false), "cheer");
+  assert.equal(focusDecision(s, t0 + 45 * MIN, true), null);
+  const once = { ...s, focus_cheers: 1, focus_last_cheer_at: t0 + 45 * MIN };
+  assert.equal(focusDecision(once, t0 + 80 * MIN, false), null);
+  assert.equal(focusDecision(once, t0 + 90 * MIN, false), "cheer");
+  assert.equal(focusDecision({ ...s, focus_cheers: FOCUS_RULES.maxCheers }, t0 + 200 * MIN, false), null);
+  // 他中途说过话：从他说话那一刻重新算
+  assert.equal(focusDecision({ ...s, last_user_at: t0 + 30 * MIN }, t0 + 50 * MIN, false), null);
+  assert.equal(focusDecision(s, t0 + 8 * 60 * MIN + 1, false), "stale");
+});
+await check("/api/focus 开始 / 结束会写进 state", async () => {
+  const env = freshEnv();
+  const t = Date.now() - 10 * MIN;
+  let r = await web(env, "/api/focus", { method: "POST", body: { active: true, startedAt: t } });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.startedAt, t);
+  let row = env.DB.raw.prepare("SELECT focus_started_at, focus_cheers FROM state WHERE id = 1").get();
+  assert.equal(row.focus_started_at, t);
+  // 未来时间、格式不对：按现在算
+  r = await web(env, "/api/focus", { method: "POST", body: { active: true, startedAt: Date.now() + 3600e3 } });
+  assert.ok(Math.abs(r.body.startedAt - Date.now()) < 5000);
+  r = await web(env, "/api/focus", { method: "POST", body: { active: false } });
+  assert.equal(r.status, 200);
+  row = env.DB.raw.prepare("SELECT focus_started_at FROM state WHERE id = 1").get();
+  assert.equal(row.focus_started_at, null);
+  r = await web(env, "/api/focus", { method: "POST", body: {} });
+  assert.equal(r.status, 400);
+});
+await check("/api/focus 要口令", async () => {
+  const env = freshEnv();
+  const res = await worker.fetch(
+    new Request("https://worker.test/api/focus", { method: "POST", headers: { "Content-Type": "application/json", Origin: ORIGIN }, body: '{"active":true}' }),
+    env,
+    { waitUntil() {} },
+  );
+  assert.equal(res.status, 401);
+});
+await check("数据库还没升级（没跑 0005）时 /api/focus 回 503，定时任务照常跑不报错", async () => {
+  const env = freshEnv(["0001_v2.sql"]);
+  const r = await web(env, "/api/focus", { method: "POST", body: { active: true } });
+  assert.equal(r.status, 503);
+  assert.equal(r.body.code, "focus_schema");
+  await putPersona(env, { card: CARD, memories: [], notes: [], recent: [] }, Date.now());
+  await runTick(env, Date.now());
+});
+await check("定时任务：专注中满 45 分钟加一次油（进收件箱），不发「1 小时没理她」；最多 2 次", async () => {
+  const env = freshEnv();
+  const t0 = at("2026-12-08 14:00");
+  await putPersona(env, { card: CARD, memories: [], notes: [], recent: [] }, t0);
+  env.DB.raw.prepare("UPDATE state SET last_user_at = ?, focus_started_at = ?, morning_date = '2026-12-08' WHERE id = 1").run(t0, t0);
+  let rep = await runTick(env, t0 + 30 * MIN);
+  assert.equal(rep.focus, undefined);
+  rep = await runTick(env, t0 + 46 * MIN);
+  assert.equal(rep.focus.cheer, true);
+  assert.match(rep.focus.text, /演示/);
+  const box = env.DB.raw.prepare("SELECT kind FROM outbox").all();
+  assert.deepEqual(box.map((b) => b.kind), ["focus"]);
+  // 同一分钟再跑：不重复
+  rep = await runTick(env, t0 + 46 * MIN);
+  assert.equal(rep.focus, undefined);
+  // 70 分钟：平时这会儿会「1 小时没理她」，专注中不发
+  rep = await runTick(env, t0 + 70 * MIN);
+  assert.equal(rep.proactive, null);
+  rep = await runTick(env, t0 + 92 * MIN);
+  assert.equal(rep.focus.cheer, true);
+  rep = await runTick(env, t0 + 200 * MIN);
+  assert.equal(rep.focus, undefined);
+  assert.equal(env.DB.raw.prepare("SELECT COUNT(*) AS n FROM outbox WHERE kind = 'focus'").get().n, 2);
+});
+await check("定时任务：专注开了 8 小时还没结束，自动当结束；结束后恢复「1 小时没理她」", async () => {
+  const env = freshEnv();
+  const t0 = at("2026-12-08 09:00");
+  await putPersona(env, { card: CARD, memories: [], notes: [], recent: [] }, t0);
+  env.DB.raw.prepare("UPDATE state SET last_user_at = ?, focus_started_at = ?, focus_cheers = 2, morning_date = '2026-12-08' WHERE id = 1").run(t0, t0);
+  const rep = await runTick(env, t0 + 8 * 60 * MIN + 2 * MIN);
+  assert.equal(rep.focus.stale, true);
+  assert.equal(env.DB.raw.prepare("SELECT focus_started_at FROM state").get().focus_started_at, null);
+  assert.equal(rep.proactive && rep.proactive.kind, "ping");
+});
+
+console.log(failed ? `\n${failed} 项失败（${passed} 通过）` : `\n第 4.1 版：全部通过（${passed} 项）`);
+if (failed) process.exitCode = 1;
