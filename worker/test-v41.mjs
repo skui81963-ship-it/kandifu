@@ -265,5 +265,74 @@ await check("定时任务：专注开了 8 小时还没结束，自动当结束�
   assert.equal(rep.proactive && rep.proactive.kind, "ping");
 });
 
+
+console.log("专注记录云端同步");
+const { mergeLogs } = await import("./src/focuslog.js");
+const T = Date.UTC(2026, 11, 8, 6, 0, 0);
+await check("合并：两边各自新记的段都合进来，按开始时间排", () => {
+  const a = { sessions: [{ id: "s1", startedAt: T, endedAt: T + 30 * MIN, minutes: 30, updatedAt: T + 30 * MIN }] };
+  const b = { sessions: [{ id: "s2", startedAt: T + 60 * MIN, endedAt: T + 80 * MIN, minutes: 20, updatedAt: T + 80 * MIN }] };
+  assert.deepEqual(mergeLogs(a, b, T + 90 * MIN).sessions.map((s) => s.id), ["s1", "s2"]);
+});
+await check("合并：同一段两边都改过收获，用改得晚的", () => {
+  const a = { sessions: [{ id: "s1", startedAt: T, endedAt: T + MIN, minutes: 1, takeaway: "旧", updatedAt: T + 2 * MIN }] };
+  const b = { sessions: [{ id: "s1", startedAt: T, endedAt: T + MIN, minutes: 1, takeaway: "新", updatedAt: T + 5 * MIN }] };
+  assert.equal(mergeLogs(a, b).sessions[0].takeaway, "新");
+  assert.equal(mergeLogs(b, a).sessions[0].takeaway, "新");
+});
+await check("合并：删掉的段留记号，别的设备不会把它带回来", () => {
+  const cloud = { sessions: [{ id: "s1", startedAt: T, endedAt: T + MIN, minutes: 1, deleted: true, updatedAt: T + 9 * MIN }] };
+  const other = { sessions: [{ id: "s1", startedAt: T, endedAt: T + MIN, minutes: 1, takeaway: "x", updatedAt: T + 3 * MIN }] };
+  const m = mergeLogs(cloud, other, T + 10 * MIN);
+  assert.equal(m.sessions.length, 1);
+  assert.equal(m.sessions[0].deleted, true);
+});
+await check("合并：正在进行的那段，看谁改得晚；别的设备结束了它，就不再算进行中", () => {
+  const started = { active: { id: "a1", startedAt: T }, activeAt: T };
+  const ended = { sessions: [{ id: "a1", startedAt: T, endedAt: T + 20 * MIN, minutes: 20, updatedAt: T + 20 * MIN }], active: null, activeAt: T + 20 * MIN };
+  assert.equal(mergeLogs(started, ended).active, null);
+  const later = { active: { id: "a2", startedAt: T + 30 * MIN }, activeAt: T + 30 * MIN };
+  assert.equal(mergeLogs(ended, later).active.id, "a2");
+});
+await check("/api/focus/log：加密存进 D1，两台设备来回合并；后台加油状态跟着走", async () => {
+  const env = freshEnv(["0001_v2.sql", "0005_focus.sql", "0006_focus_log.sql"]);
+  // 手机开始专注
+  let r = await web(env, "/api/focus/log", { method: "POST", body: { sessions: [], active: { id: "a1", startedAt: Date.now() - 5 * MIN }, activeAt: Date.now() } });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.log.active.id, "a1");
+  const blob = env.DB.raw.prepare("SELECT blob FROM focus_log WHERE id = 1").get().blob;
+  assert.match(blob, /^v1\./);
+  assert.equal(blob.includes("a1"), false); // 数据库里是乱码
+  assert.ok(env.DB.raw.prepare("SELECT focus_started_at FROM state WHERE id = 1").get().focus_started_at);
+  // 电脑打开：本机是空的，拿回手机开始的那段
+  r = await web(env, "/api/focus/log", { method: "POST", body: { sessions: [] } });
+  assert.equal(r.body.log.active.id, "a1");
+  // 电脑结束并写收获
+  const now = Date.now();
+  r = await web(env, "/api/focus/log", {
+    method: "POST",
+    body: { sessions: [{ id: "a1", startedAt: now - 25 * MIN, endedAt: now, minutes: 25, takeaway: "弄懂了顶点式", updatedAt: now }], active: null, activeAt: now },
+  });
+  assert.equal(r.body.log.active, null);
+  assert.equal(r.body.log.sessions[0].takeaway, "弄懂了顶点式");
+  assert.equal(env.DB.raw.prepare("SELECT focus_started_at FROM state WHERE id = 1").get().focus_started_at, null);
+  // 手机再来对：拿到电脑写的收获
+  r = await web(env, "/api/focus/log", { method: "POST", body: { sessions: [], active: { id: "a1", startedAt: now - 25 * MIN }, activeAt: now - 20 * MIN } });
+  assert.equal(r.body.log.sessions[0].takeaway, "弄懂了顶点式");
+  assert.equal(r.body.log.active, null);
+});
+await check("/api/focus/log 要口令；0006 没跑时回 503，别的照常", async () => {
+  const env = freshEnv(["0001_v2.sql", "0005_focus.sql"]);
+  const res = await worker.fetch(
+    new Request("https://worker.test/api/focus/log", { method: "POST", headers: { "Content-Type": "application/json", Origin: ORIGIN }, body: "{}" }),
+    env,
+    { waitUntil() {} },
+  );
+  assert.equal(res.status, 401);
+  const r = await web(env, "/api/focus/log", { method: "POST", body: { sessions: [] } });
+  assert.equal(r.status, 503);
+  assert.equal(r.body.code, "focus_log_schema");
+});
+
 console.log(failed ? `\n${failed} 项失败（${passed} 通过）` : `\n第 4.1 版：全部通过（${passed} 项）`);
 if (failed) process.exitCode = 1;
