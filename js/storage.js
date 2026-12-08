@@ -25,7 +25,19 @@ const StudyStore = (() => {
       notes: [],
       messages: [],
       lastGreetingDate: "",
+      // 学习专注模式：active 是正在进行的那段；sessions 是记录（时长 + 收获）；awaiting 是刚结束、等他说收获。
+      focus: { active: null, sessions: [], awaiting: null },
     };
+  }
+
+  function normalizeFocus(value) {
+    const f = value && typeof value === "object" ? value : {};
+    const active = f.active && typeof f.active === "object" && Number.isFinite(f.active.startedAt) ? f.active : null;
+    const sessions = asArray(f.sessions).filter(
+      (s) => s && typeof s === "object" && typeof s.id === "string" && Number.isFinite(s.startedAt) && Number.isFinite(s.minutes),
+    );
+    const awaiting = f.awaiting && typeof f.awaiting === "object" && typeof f.awaiting.sessionId === "string" ? f.awaiting : null;
+    return { active, sessions, awaiting };
   }
 
   function asArray(value) {
@@ -60,6 +72,7 @@ const StudyStore = (() => {
       notes: asArray(data.notes),
       messages: asArray(data.messages),
       lastGreetingDate: typeof data.lastGreetingDate === "string" ? data.lastGreetingDate : "",
+      focus: normalizeFocus(data.focus),
     };
   }
 
