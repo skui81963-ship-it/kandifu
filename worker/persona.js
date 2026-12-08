@@ -161,7 +161,7 @@ export function focusLines(ctx) {
   const out = [];
   if (focus.active === true) {
     const m = minutesOf(focus.minutes);
-    out.push(`他现在在学习专注模式里${m === null ? "" : "，已经专注了 " + m + " 分钟"}。回应简短一点。`);
+    out.push(`他现在在学习专注模式里${m === null ? "" : "，已经专注了 " + m + " 分钟"}。`);
     out.push("他要是说要结束专注，写 [[focus:end]]。不要再写 [[focus:start]]。");
   }
   const ended = focus.ended && typeof focus.ended === "object" ? focus.ended : null;

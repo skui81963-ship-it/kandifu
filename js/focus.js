@@ -3,8 +3,9 @@
 //   buildContext 带上 context()（在不在专注、专注了几分钟、刚结束等着说收获）；
 //   applyBuddy 换立绘时问 portrait()（专注中、又放了专注立绘时用那张）；
 //   messageNode 画「开始 / 结束专注」那种小字条时调 noteNode()。
-// 学习记录（时长 + 收获）存在这台浏览器里（和计划、打卡一样），也跟着「导出备份」走。
-// 后端只知道「现在在不在专注」（/api/focus），用来偶尔加油、专注时不发「1 小时没理她」。
+// 学习记录（时长 + 收获）和正在进行的那段专注存在这台浏览器里，也跟着「导出备份」走；
+// 另外同步到云端（/api/focus/log，后端用 PERSONA_KEY 加密存进 D1），手机和电脑共用同一份。
+// 后端还知道「现在在不在专注」（state 表），用来偶尔加油、专注时不发「1 小时没理她」。
 // 这里不写她的任何台词：她说的话都由模型按角色卡来写。
 
 (function () {
@@ -18,7 +19,10 @@
   function data() {
     if (!state.focus || typeof state.focus !== "object") state.focus = { active: null, sessions: [], awaiting: null };
     if (!Array.isArray(state.focus.sessions)) state.focus.sessions = [];
-    return state.focus;
+    var f = state.focus;
+    if (typeof f.activeAt !== "number") f.activeAt = f.active && f.active.startedAt ? f.active.startedAt : 0;
+    if (typeof f.awaitingAt !== "number") f.awaitingAt = 0;
+    return f;
   }
 
   function isActive() {
@@ -50,7 +54,25 @@
     }
   }
 
-  // 后端只记开关。没开云端、没网、数据库还没升级，都安静地算了：专注模式照样能用。
+  // ---------- 云端同步 ----------
+  // 本机改了就记一个时间（updatedAt / activeAt / awaitingAt），同步时和云端按「改得晚的算」合并。
+  // 没开「云端副本」、没网、后端还没升级（0006）：安静地只用本机那份。
+  var syncTimer = 0;
+  var syncing = false;
+  var syncAgain = false;
+
+  function cloudAllowed() {
+    var base = typeof workerBase === "function" ? workerBase() : "";
+    if (!base) return false;
+    return !(window.KandifuCloud && KandifuCloud.cloudOn && !KandifuCloud.cloudOn());
+  }
+
+  function touch(obj) {
+    obj.updatedAt = Date.now();
+  }
+
+  // 开始 / 结束时另外告诉后端「现在在不在专注」（后台偶尔加油用）。只报开关，不带记录。
+  // 云端副本那条路也会对齐这个状态，但 0006 还没跑、或没开「云端副本」时，靠这一条。
   function tellWorker(active, startedAt) {
     var base = typeof workerBase === "function" ? workerBase() : "";
     if (!base) return;
@@ -58,6 +80,97 @@
     var code = typeof accessCode === "function" ? accessCode() : "";
     if (code) headers["X-Access-Code"] = code;
     fetch(base + "/api/focus", { method: "POST", headers: headers, body: JSON.stringify({ active: active, startedAt: startedAt }) }).catch(function () {});
+  }
+
+  // 老数据（这一版之前记下的）没有 updatedAt：用结束时间。
+  function stamp(s) {
+    return typeof s.updatedAt === "number" ? s.updatedAt : s.endedAt || s.startedAt || 0;
+  }
+
+  function mergeInto(remote) {
+    var f = data();
+    if (!remote || typeof remote !== "object") return false;
+    var changed = false;
+    var byId = {};
+    f.sessions.forEach(function (s) { byId[s.id] = s; });
+    (Array.isArray(remote.sessions) ? remote.sessions : []).forEach(function (r) {
+      if (!r || !r.id) return;
+      var mine = byId[r.id];
+      if (!mine) {
+        f.sessions.push(r);
+        byId[r.id] = r;
+        changed = true;
+      } else if (stamp(r) > stamp(mine)) {
+        Object.keys(mine).forEach(function (k) { delete mine[k]; });
+        Object.keys(r).forEach(function (k) { mine[k] = r[k]; });
+        changed = true;
+      }
+    });
+    f.sessions.sort(function (a, b) { return (a.startedAt || 0) - (b.startedAt || 0); });
+    var rActiveAt = Number(remote.activeAt) || 0;
+    if (rActiveAt > (f.activeAt || 0)) {
+      var before = f.active ? f.active.id : "";
+      f.active = remote.active || null;
+      f.activeAt = rActiveAt;
+      changed = true;
+      // 别的设备开始的专注：这台也换成专注立绘、显示计时条。
+      if ((f.active ? f.active.id : "") !== before) remoteActiveChanged = true;
+    }
+    var rAwaitingAt = Number(remote.awaitingAt) || 0;
+    if (rAwaitingAt > (f.awaitingAt || 0)) {
+      f.awaiting = remote.awaiting || null;
+      f.awaitingAt = rAwaitingAt;
+      changed = true;
+    }
+    // 正在进行的那段已经在记录里（别的设备结束了它）：不再算进行中。
+    if (f.active && f.sessions.some(function (s) { return s.id === f.active.id; })) {
+      var ended = f.sessions.find(function (s) { return s.id === f.active.id; });
+      f.active = null;
+      f.activeAt = Math.max(f.activeAt || 0, stamp(ended));
+      remoteActiveChanged = true;
+      changed = true;
+    }
+    return changed;
+  }
+  var remoteActiveChanged = false;
+
+  function syncNow() {
+    if (!cloudAllowed() || syncing) {
+      if (syncing) syncAgain = true;
+      return Promise.resolve(false);
+    }
+    syncing = true;
+    var f = data();
+    var payload = { sessions: f.sessions, active: f.active || null, activeAt: f.activeAt || 0, awaiting: f.awaiting || null, awaitingAt: f.awaitingAt || 0 };
+    var headers = { "Content-Type": "application/json" };
+    var code = typeof accessCode === "function" ? accessCode() : "";
+    if (code) headers["X-Access-Code"] = code;
+    return fetch(workerBase() + "/api/focus/log", { method: "POST", headers: headers, body: JSON.stringify(payload) })
+      .then(function (res) { return res.ok ? res.json() : null; })
+      .then(function (body) {
+        if (!body || !body.log) return false;
+        remoteActiveChanged = false;
+        var changed = mergeInto(body.log);
+        if (changed) {
+          persist();
+          refresh();
+        }
+        return true;
+      })
+      .catch(function () { return false; })
+      .then(function (ok) {
+        syncing = false;
+        if (syncAgain) {
+          syncAgain = false;
+          scheduleSync(300);
+        }
+        return ok;
+      });
+  }
+
+  function scheduleSync(delay) {
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(syncNow, delay == null ? 800 : delay);
   }
 
   function note(text) {
@@ -68,11 +181,15 @@
   function start(via) {
     if (isActive()) return false;
     var f = data();
-    f.active = { startedAt: Date.now(), via: via === "chat" ? "chat" : "button" };
+    var now = Date.now();
+    f.active = { id: crypto.randomUUID(), startedAt: now, via: via === "chat" ? "chat" : "button" };
+    f.activeAt = now;
     f.awaiting = null;
+    f.awaitingAt = now;
     note("（开始学习专注）");
     persist();
     renderChat();
+    scheduleSync(0);
     tellWorker(true, f.active.startedAt);
     refresh();
     toast("开始专注");
@@ -86,14 +203,18 @@
     var startedAt = f.active.startedAt;
     var now = Date.now();
     var minutes = Math.max(0, Math.round((now - startedAt) / 60000));
-    var session = { id: crypto.randomUUID(), startedAt: startedAt, endedAt: now, minutes: minutes, takeaway: "" };
+    // 用开始时给的 id：别的设备才知道「正在进行的那段」就是这条记录。
+    var session = { id: f.active.id || crypto.randomUUID(), startedAt: startedAt, endedAt: now, minutes: minutes, takeaway: "", updatedAt: now };
     f.sessions.push(session);
-    if (f.sessions.length > 500) f.sessions = f.sessions.slice(-500);
+    if (f.sessions.length > 1000) f.sessions = f.sessions.slice(-1000);
     f.active = null;
+    f.activeAt = now;
     f.awaiting = { sessionId: session.id, minutes: minutes, until: now + AWAIT_MS, turns: 0 };
+    f.awaitingAt = now;
     note("（结束学习专注：" + minutes + " 分钟）");
     persist();
     renderChat();
+    scheduleSync(0);
     tellWorker(false);
     refresh();
     if (via === "button") {
@@ -130,6 +251,8 @@
     if (!s) return false;
     s.takeaway = String(text || "").replace(/\s+/g, " ").trim().slice(0, 300);
     s.takeawayAt = Date.now();
+    s.updatedAt = s.takeawayAt;
+    scheduleSync();
     return true;
   }
 
@@ -149,12 +272,38 @@
         }
         if (target && setTakeaway(target, a.text)) {
           f.awaiting = null;
+          f.awaitingAt = Date.now();
           persist();
           renderList();
           toast("已记下这次的收获");
         }
       }
     });
+  }
+
+  // 设置里「清空」：这台浏览器的专注记录都删掉。给每段留「已删除」记号再同步，云端和别的设备也一起删掉，
+  // 不会下次同步又回来。正在进行的那段也结束。
+  function clearAll() {
+    var f = data();
+    var now = Date.now();
+    f.sessions.forEach(function (s) {
+      if (!s.deleted) {
+        s.deleted = true;
+        s.takeaway = "";
+        s.updatedAt = now;
+      }
+    });
+    if (f.active) {
+      f.active = null;
+      f.activeAt = now;
+    }
+    if (f.awaiting) {
+      f.awaiting = null;
+      f.awaitingAt = now;
+    }
+    scheduleSync(0);
+    tellWorker(false);
+    refresh();
   }
 
   function portrait(normal) {
@@ -185,17 +334,18 @@
     box.replaceChildren();
     var total = document.getElementById("focus-total");
     var weekAgo = Date.now() - 7 * 24 * 3600 * 1000;
-    var week = f.sessions.filter(function (s) { return s.endedAt >= weekAgo; });
+    var all = f.sessions.filter(function (s) { return !s.deleted; });
+    var week = all.filter(function (s) { return s.endedAt >= weekAgo; });
     var weekMin = week.reduce(function (sum, s) { return sum + (s.minutes || 0); }, 0);
-    if (total) total.textContent = f.sessions.length ? "最近 7 天专注 " + week.length + " 次，共 " + weekMin + " 分钟。" : "";
-    if (!f.sessions.length) {
+    if (total) total.textContent = all.length ? "最近 7 天专注 " + week.length + " 次，共 " + weekMin + " 分钟。" : "";
+    if (!all.length) {
       var empty = document.createElement("p");
       empty.className = "empty";
       empty.textContent = "还没有专注记录。";
       box.appendChild(empty);
       return;
     }
-    f.sessions.slice().reverse().forEach(function (s) {
+    all.slice().reverse().forEach(function (s) {
       var card = document.createElement("div");
       card.className = "card focus-item";
       card.dataset.id = s.id;
@@ -343,9 +493,16 @@
       else if (button.dataset.action === "delete-focus") {
         if (!confirm("删掉这条专注记录？")) return;
         var f = data();
-        f.sessions = f.sessions.filter(function (s) { return s.id !== card.dataset.id; });
+        // 不直接删掉，留一个「已删除」记号，别的设备同步时才不会又把它带回来。
+        var s = f.sessions.find(function (x) { return x.id === card.dataset.id; });
+        if (s) {
+          s.deleted = true;
+          s.takeaway = "";
+          touch(s);
+        }
         persist();
         renderList();
+        scheduleSync();
       }
     });
     var file = document.getElementById("focus-cg-file");
@@ -382,9 +539,20 @@
     isActive: isActive,
     refresh: refresh,
     renderList: renderList,
+    sync: syncNow,
+    clear: clearAll,
   };
   bind();
   refresh();
+  // 打开页面、回到这个页面时，和云端对一次；页面开着时每 60 秒对一次。
+  syncNow();
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible") syncNow();
+  });
+  window.addEventListener("focus", function () { syncNow(); });
+  setInterval(function () {
+    if (document.visibilityState === "visible") syncNow();
+  }, 60000);
   // 页面开着时，那条「开始 / 结束」字条在 focus.js 加载前已经画过一次了，补画成小字条。
   if (state.messages.some(function (m) { return m.kind === "focus-note"; })) renderChat();
 })();
