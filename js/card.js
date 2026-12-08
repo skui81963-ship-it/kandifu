@@ -3,7 +3,7 @@
 
 const StudyCard = (() => {
   const KEY = "studybuddy.card.v1";
-  const MAX_AVATAR = 700000;
+  const MAX_AVATAR = 1200000; // data: 地址的长度上限（约 880KB 的图片）
 
   function load() {
     try {
