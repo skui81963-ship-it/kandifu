@@ -364,6 +364,24 @@ await check("免费档没有联网搜索：去掉 googleSearch 和组合开关�
   );
 });
 
+await check("免费档带联网搜索时 Google 回 429：去掉搜索重试一次就成；连着 429 就报额度用完", async () => {
+  await withFetch(
+    [() => errBody(429, "RESOURCE_EXHAUSTED", "You exceeded your current quota, please check your plan and billing details."), () => sse(textChunk("好呀"), stop())],
+    async (calls) => {
+      const list = await events(await chat({ messages: msgs, provider: "gemini" }, geminiEnv));
+      assert.equal(calls.length, 2);
+      assert.ok(!calls[1].body.tools.some((t) => t.googleSearch));
+      assert.equal(list.filter((e) => e.type === "delta").map((e) => e.text).join(""), "好呀");
+    },
+  );
+  await withFetch([() => errBody(429, "RESOURCE_EXHAUSTED", "You exceeded your current quota")], async (calls) => {
+    const res = await chat({ messages: msgs, provider: "gemini" }, geminiEnv);
+    assert.equal(res.status, 502);
+    assert.equal(calls.length, 2, "只多试一次");
+    assert.equal((await res.json()).code, "gemini_quota");
+  });
+});
+
 await check("GEMINI_SEARCH=off：一开始就不带搜索", async () => {
   await withFetch([sse(textChunk("好"), stop())], async (calls) => {
     await (await chat({ messages: msgs, provider: "gemini" }, { ...geminiEnv, GEMINI_SEARCH: "off" })).text();
