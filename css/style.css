@@ -1492,3 +1492,80 @@ code {
 .agent-card.queued .agent-progress::before { background: var(--muted); }
 .agent-card.waiting .agent-progress { color: var(--muted); }
 @keyframes agent-wait { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }
+
+/* ---------- 学习专注模式 ---------- */
+/* 专注中才出现的小条：计时 + 结束。不专注时整个藏起来，页面和以前一样。 */
+.focus-pill {
+  position: fixed;
+  z-index: 40;
+  top: calc(var(--sat, 0px) + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 4px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(176, 144, 96, 0.45);
+  background: rgba(255, 252, 247, 0.88);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 4px 14px rgba(60, 40, 20, 0.16);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.focus-pill[hidden] { display: none; }
+.focus-pill-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--gold-deep); }
+.focus-pill-clock { font-variant-numeric: tabular-nums; color: var(--gold-deep); font-weight: 700; }
+.focus-pill button {
+  min-height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--gold-deep);
+  color: #fff;
+  font-size: 13px;
+}
+
+/* 聊天里「开始 / 结束学习专注」的小字条 */
+.msg.focus-note { justify-content: center; }
+.msg.focus-note p {
+  margin: 4px auto;
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: rgba(255, 252, 247, 0.72);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* 学习页「专注」 */
+.focus-now {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 14px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: rgba(255, 252, 247, 0.8);
+  text-align: center;
+}
+.focus-state { margin: 0; color: var(--muted); }
+.focus-clock { margin: 0; font-size: 2.2rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--gold-deep); }
+.focus-clock[hidden] { display: none; }
+.focus-now .btn { min-width: 160px; }
+.focus-now .hint { margin: 0; }
+.focus-h { margin: 18px 0 4px; }
+.focus-item-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.focus-item-head span { color: var(--muted); font-size: 0.86rem; }
+.focus-take { margin: 6px 0 0; }
+.focus-take.none { color: var(--muted); }
+.focus-edit { margin-top: 8px; }
+.focus-cg { margin: 18px 0 8px; }
+.focus-cg summary { cursor: pointer; color: var(--gold-deep); }
+.focus-cg .card-preview { display: block; margin: 10px 0; }
+.focus-cg .row { flex-wrap: wrap; gap: 8px; }
+/* 学习页多了「专注」，一行放四个 */
+#page-study .seg { grid-template-columns: repeat(4, 1fr); }

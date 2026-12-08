@@ -14,7 +14,7 @@ for (const message of state.messages) {
 let sending = false;
 let editing = null;
 let pendingAvatar = null;
-let studyTab = "plan";
+let studyTab = "focus";
 let currentPage = "chat";
 let currentRecords = "memory";
 let toastTimer = 0;
@@ -92,12 +92,18 @@ function stripTags(raw) {
   const memories = [];
   const notes = [];
   const reminders = [];
+  const focus = [];
   // 运动标记 [[workout:…]] 由 js/fitness.js 处理，这里只负责把它从气泡里藏起来。
   const text = String(window.KandifuFitness ? window.KandifuFitness.strip(raw) : raw || "")
-    .replace(/\[\[(memory|note|remind):([\s\S]*?)\]\]/g, (_, kind, body) => {
+    .replace(/\[\[(memory|note|remind|focus|focus_note):([\s\S]*?)\]\]/g, (_, kind, body) => {
       const value = body.trim();
       if (!value) return "";
-      if (kind === "remind") {
+      if (kind === "focus") {
+        // 学习专注模式：[[focus:start]] / [[focus:end]]（js/focus.js 处理）
+        if (value === "start" || value === "end") focus.push({ kind: value });
+      } else if (kind === "focus_note") {
+        focus.push({ kind: "note", text: value.replace(/\s+/g, " ").slice(0, 300) });
+      } else if (kind === "remind") {
         // [[remind:2026-12-04 08:00|起床|once]]
         const parts = value.split("|").map((part) => part.trim());
         if (parts.length >= 2 && parts[0] && parts[1]) {
@@ -115,7 +121,7 @@ function stripTags(raw) {
     })
     .replace(/\n{3,}/g, "\n\n")
     .trim();
-  return { text, memories, notes, reminders };
+  return { text, memories, notes, reminders, focus };
 }
 
 // 字还在往外冒时，末尾可能是半个 [[memory: 。先藏起来，避免标签闪一下。
@@ -424,6 +430,9 @@ function restoreRecordNodes() {
   const memoryList = document.getElementById("memory-list");
   const noteForm = document.getElementById("note-form");
   const noteList = document.getElementById("note-list");
+  const focusPanel = document.getElementById("panel-focus");
+  const focusBody = document.getElementById("focus-body");
+  if (focusBody && focusBody.parentElement !== focusPanel) focusPanel.append(focusBody);
   // 手机的记忆页里，表单和列表放在同一个滚动区（#memory-host）里。
   const memoryHost = document.getElementById("memory-host") || memoryPage;
   if (memoryForm.parentElement !== memoryHost) memoryHost.append(memoryForm, memoryList);
@@ -431,11 +440,18 @@ function restoreRecordNodes() {
 }
 
 function fillRecordsPanel(tab) {
-  currentRecords = tab === "notes" ? "notes" : "memory";
+  currentRecords = tab === "notes" || tab === "focus" ? tab : "memory";
   const body = document.getElementById("records-body");
   const heading = document.getElementById("records-heading");
   const sub = document.getElementById("records-sub");
-  if (currentRecords === "notes") {
+  if (currentRecords === "focus") {
+    // 电脑版没有「学习」页：专注和它的记录放在这个面板里。
+    heading.textContent = "专注";
+    sub.textContent = "学习专注的时长和收获。";
+    restoreRecordNodes();
+    body.append(document.getElementById("focus-body"));
+    if (window.KandifuFocus) window.KandifuFocus.renderList();
+  } else if (currentRecords === "notes") {
     heading.textContent = "笔记";
     sub.textContent = "讲解时会自动整理，也可以自己写一条。可以改，也可以删。";
     restoreRecordNodes();
@@ -456,9 +472,9 @@ function fillRecordsPanel(tab) {
 function showRecords(tab) {
   if (!isDesktop()) {
     restoreRecordNodes();
-    if (tab === "notes") {
+    if (tab === "notes" || tab === "focus") {
       showPage("study");
-      showStudy("notes");
+      showStudy(tab);
     } else {
       showPage("memory");
     }
@@ -473,7 +489,7 @@ function showPage(name) {
   if (!pages.includes(name)) name = "chat";
   const desktop = isDesktop();
   if (desktop && (name === "study" || name === "memory")) name = "chat";
-  if (!desktop && name === "records") name = currentRecords === "notes" ? "study" : "memory";
+  if (!desktop && name === "records") name = currentRecords === "notes" || currentRecords === "focus" ? "study" : "memory";
   currentPage = name;
   // 手机版靠这个标记决定要不要显示立绘和顶栏（只有聊天页显示）。
   document.querySelector(".app").dataset.page = name;
@@ -498,7 +514,7 @@ function showPage(name) {
   if (location.hash !== hash) history.replaceState(null, "", location.pathname + location.search + hash);
   if (name === "chat" || desktop) scrollMessages(true);
   if (name === "settings") fillSettings();
-  if (name === "study" && !desktop && currentRecords === "notes") showStudy("notes");
+  if (name === "study" && !desktop && (currentRecords === "notes" || currentRecords === "focus")) showStudy(currentRecords);
 }
 
 function scrollMessages(force) {
@@ -557,6 +573,7 @@ function ensureGreeting() {
 
 function messageNode(message) {
   if (message.kind === "agent" && message.agent) return agentNode(message);
+  if (message.kind === "focus-note" && window.KandifuFocus) return window.KandifuFocus.noteNode(message);
   const wrap = document.createElement("article");
   wrap.className = "msg " + (message.role === "user" ? "user" : "assistant");
   wrap.dataset.id = message.id;
@@ -691,6 +708,8 @@ function buildContext(intent) {
       return `${note.title}：${note.body}${link}`;
     }),
     checkins: state.checkins.slice(-5).map((item) => `${item.date} ${item.summary}`),
+    // 学习专注模式：在不在专注、专注了几分钟、刚结束等着说收获（js/focus.js）。
+    ...(window.KandifuFocus ? { focus: window.KandifuFocus.context(intent) } : {}),
   };
 }
 
@@ -890,6 +909,8 @@ async function streamReply({ intent, toolResult, skipIds = [], image } = {}) {
     }
     const added = applySideEffects(parsed, citations);
     persist();
+    // 学习专注：她回复里的开始 / 结束 / 收获标记。
+    if (window.KandifuFocus && parsed.focus.length) window.KandifuFocus.afterReply(parsed.focus);
     if (parsed.reminders.length) setRemindersFromChat(parsed.reminders);
     // 人在聊天页时，记忆和学习页也要先画好，切过去才看得到新内容。
     renderChat();
@@ -1287,6 +1308,7 @@ function showStudy(tab) {
   document.querySelectorAll("#page-study .seg button").forEach((button) => {
     button.classList.toggle("active", button.dataset.study === tab);
   });
+  document.getElementById("panel-focus").hidden = tab !== "focus";
   document.getElementById("panel-plan").hidden = tab !== "plan";
   document.getElementById("panel-checkin").hidden = tab !== "checkin";
   document.getElementById("panel-notes").hidden = tab !== "notes";
@@ -1392,7 +1414,8 @@ function applyBuddy() {
     document.title = "AI 学习搭档";
   }
   const src = StudyCard.avatarSrc(card);
-  setCg(src);
+  // 学习专注中、又放了专注立绘时，换成那张；没放就还是平时这张。头像不跟着换。
+  setCg(window.KandifuFocus ? window.KandifuFocus.portrait(src) : src);
   document.getElementById("avatar").src = src;
   document.querySelectorAll(".avatar-sm").forEach((img) => {
     img.src = src;
