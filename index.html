@@ -39,6 +39,9 @@
         换图只走 js/app.js 里的 setCg(url)。第二版做「情绪换立绘」时，
         只要在情绪变化时调用 setCg(某张图的地址) 就行，不用改这里。
       -->
+      <!-- 手机版：整屏的模糊底（和 #cg-bg 同一张图、同样的模糊）。对话框藏起来后，立绘下面那半屏露出的就是它。
+           它在 .cg-stage 外面、排在它前面，所以不会影响立绘本身的大小和裁切；换图跟着 setCg() 里的 cgApply() 走。电脑版不显示。 -->
+      <img id="cg-backdrop" class="cg-backdrop is-ph" src="assets/placeholder.svg" alt="" aria-hidden="true" />
       <div id="cg-stage" class="cg-stage" aria-hidden="true">
         <img id="cg-bg" class="cg-bg is-ph" src="assets/placeholder.svg" alt="" />
         <img id="cg" class="cg is-ph" src="assets/placeholder.svg" alt="" />
@@ -87,6 +90,8 @@
 
       <main>
         <section id="page-chat" class="page">
+          <!-- 手机版：把手。往下拖或点一下，把对话框和底栏一起藏起来，只看立绘；电脑版不显示。 -->
+          <button id="card-handle" class="card-handle" type="button" aria-controls="page-chat" aria-expanded="true" aria-label="收起对话框"></button>
           <div id="messages" class="messages" aria-live="polite"></div>
           <div id="attach-preview" class="attach-preview" hidden></div>
           <form id="composer" class="composer">
@@ -201,6 +206,29 @@
                 <button class="btn" type="button" id="open-memory">记忆</button>
                 <button class="btn ghost" type="button" id="open-notes">笔记</button>
               </div>
+            </div>
+
+            <div class="stack settings-block alpha-block">
+              <h3>对话框</h3>
+              <label for="card-alpha" class="alpha-head"><span>对话框透明度</span><output id="card-alpha-val" for="card-alpha">60%</output></label>
+              <input id="card-alpha" type="range" min="20" max="100" step="5" value="60" aria-describedby="card-alpha-hint" />
+              <div class="alpha-ends" aria-hidden="true"><span>更透明</span><span>更不透明</span></div>
+              <div class="alpha-preview" aria-hidden="true">
+                <div class="alpha-preview-card"><span class="alpha-preview-bubble">这是对话框的样子</span></div>
+              </div>
+              <p id="card-alpha-hint" class="hint">只改对话框这块「玻璃」，人物的气泡不变。</p>
+            </div>
+
+            <div class="stack settings-block alpha-block navstyle-block">
+              <h3>底栏</h3>
+              <fieldset class="provider-pick navstyle-pick">
+                <legend>底栏样式</legend>
+                <div class="provider-opts">
+                  <label class="provider-opt"><input type="radio" name="nav-style" value="solid" checked /><span>不透明</span></label>
+                  <label class="provider-opt"><input type="radio" name="nav-style" value="glass" /><span>毛玻璃</span></label>
+                </div>
+                <p class="hint">毛玻璃底栏和对话框用同样的模糊、同样的透明度（跟着上面的滑块变）。</p>
+              </fieldset>
             </div>
 
             <form id="card-form" class="stack">

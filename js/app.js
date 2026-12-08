@@ -225,6 +225,196 @@ function updateKeyboard() {
   if (open !== was && currentPage === "chat") requestAnimationFrame(() => scrollMessages(true));
 }
 
+// ---------- 手机：整屏高度 ----------
+// 「添加到主屏幕」打开时，iPhone 的 100dvh 可能比屏幕矮一个状态栏的高度，
+// 底下就会露出一条白边。这里在 iOS 主屏幕 App 里直接按屏幕高度算，写进 --app-h。
+// 只在 iOS 主屏幕 App（navigator.standalone）+ 竖屏 + 和屏幕只差一个状态栏时才加高；
+// 键盘把窗口压矮时（差很多）不加，仍然用 innerHeight。
+function fitAppHeight() {
+  const app = document.querySelector(".app");
+  if (isDesktop()) {
+    app.style.removeProperty("--app-h");
+    return;
+  }
+  let h = window.innerHeight;
+  const portrait = window.innerHeight >= window.innerWidth;
+  const screenH = Math.max(window.screen.width, window.screen.height);
+  if (window.navigator.standalone === true && portrait && screenH - h > 0 && screenH - h <= 80) h = screenH;
+  app.style.setProperty("--app-h", h + "px");
+  refreshDock();
+}
+
+// 调试开关：地址后面加 ?diag=1，左上角显示几个高度数字，截图发给设计师。
+function showDiag() {
+  if (!/[?&]diag=1/.test(location.search)) return;
+  const box = document.createElement("pre");
+  box.style.cssText = "position:fixed;left:6px;top:calc(env(safe-area-inset-top) + 6px);z-index:9999;margin:0;padding:6px 8px;border-radius:8px;background:rgba(0,0,0,.72);color:#9f9;font:11px/1.35 monospace;pointer-events:none";
+  document.body.appendChild(box);
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:fixed;left:0;top:0;width:0;visibility:hidden";
+  document.body.appendChild(probe);
+  const tick = () => {
+    const vv = window.visualViewport;
+    const app = document.querySelector(".app").getBoundingClientRect();
+    const out = [];
+    for (const unit of ["vh", "dvh", "svh", "lvh"]) {
+      probe.style.height = "100" + unit;
+      out.push(unit + "=" + Math.round(probe.getBoundingClientRect().height));
+    }
+    box.textContent =
+      "innerH " + window.innerHeight + "  outerH " + window.outerHeight + "\n" +
+      "screenH " + window.screen.height + "  vv.h " + (vv ? Math.round(vv.height) : "-") + "\n" +
+      out.join(" ") + "\n" +
+      "app bottom " + Math.round(app.bottom) + "  standalone " + window.navigator.standalone + "\n" +
+      "--app-h " + (document.querySelector(".app").style.getPropertyValue("--app-h") || "-");
+  };
+  tick();
+  window.addEventListener("resize", tick);
+  setInterval(tick, 1000);
+}
+
+// ---------- 手机：对话卡片可以藏起来 ----------
+// 往下拖（或点一下）把手：卡片、输入区、底栏一起滑出屏幕，只看立绘，屏幕底部只剩把手。
+// 往上拖（或点一下）把手：回来。每次打开页面都是展开的，不记住。
+const dock = { hidden: false, y: 0, drag: null, suppressClick: false };
+const DOCK_MS = 280;
+
+function dockMax() {
+  // 藏起来时卡片要往下滑多远：让把手的 44px 点按区正好停在安全区上面（至少留 8px）。
+  const app = document.querySelector(".app");
+  const main = document.querySelector("main");
+  const nav = document.getElementById("nav");
+  const sab = parseFloat(getComputedStyle(nav).paddingBottom) || 0;
+  const gap = Math.max(sab, 8);
+  return Math.max(0, Math.round(app.getBoundingClientRect().bottom - main.getBoundingClientRect().top - gap - 30));
+}
+
+function setDock(y, animate) {
+  const app = document.querySelector(".app");
+  app.classList.toggle("dock-anim", Boolean(animate));
+  app.style.setProperty("--dock-y", Math.round(y) + "px");
+  dock.y = y;
+}
+
+function setCardHidden(hidden, options) {
+  const app = document.querySelector(".app");
+  const handle = document.getElementById("card-handle");
+  if (isDesktop() || currentPage !== "chat") hidden = false;
+  dock.hidden = hidden;
+  app.classList.toggle("card-hidden", hidden);
+  if (!hidden) app.classList.remove("has-unread");
+  setDock(hidden ? dockMax() : 0, !(options && options.instant));
+  handle.setAttribute("aria-expanded", String(!hidden));
+  handle.setAttribute("aria-label", hidden ? "展开对话框" : "收起对话框");
+  // inert：藏起来以后 Tab 键、读屏、输入法都碰不到里面的东西。
+  for (const id of ["messages", "attach-preview", "composer", "nav"]) {
+    const el = document.getElementById(id);
+    if (el) el.inert = hidden;
+  }
+}
+
+function refreshDock() {
+  if (dock.hidden && !dock.drag) setDock(dockMax(), false);
+}
+
+// 键盘开着时：先让输入框失焦，等键盘收起（kb-open 去掉）再藏，最多等 400ms。
+function hideAfterKeyboard() {
+  const app = document.querySelector(".app");
+  const draft = document.getElementById("draft");
+  if (draft && document.activeElement === draft) draft.blur();
+  const started = Date.now();
+  (function wait() {
+    if (!app.classList.contains("kb-open") || Date.now() - started > 400) setCardHidden(true);
+    else setTimeout(wait, 50);
+  })();
+}
+
+function bindDock() {
+  const app = document.querySelector(".app");
+  const handle = document.getElementById("card-handle");
+  const card = document.getElementById("page-chat");
+
+  handle.addEventListener("pointerdown", (event) => {
+    if (isDesktop() || (event.pointerType === "mouse" && event.button !== 0)) return;
+    const kb = app.classList.contains("kb-open");
+    dock.drag = {
+      id: event.pointerId,
+      startY: event.clientY,
+      startDock: dock.y,
+      max: dock.hidden ? dock.y : dockMax(),
+      samples: [{ t: event.timeStamp, y: event.clientY }],
+      moved: false,
+      kb,
+    };
+    try {
+      handle.setPointerCapture(event.pointerId);
+    } catch {}
+  });
+
+  handle.addEventListener("pointermove", (event) => {
+    const d = dock.drag;
+    if (!d || d.id !== event.pointerId) return;
+    const dy = event.clientY - d.startY;
+    if (!d.moved && Math.abs(dy) < 6) return;
+    if (!d.moved) {
+      d.moved = true;
+      app.classList.add("dock-dragging");
+    }
+    d.samples.push({ t: event.timeStamp, y: event.clientY });
+    if (d.samples.length > 6) d.samples.shift();
+    if (d.kb) return; // 键盘开着时不跟手，松手后再处理
+    setDock(Math.min(d.max, Math.max(0, d.startDock + dy)), false);
+  });
+
+  function finish(event, cancelled) {
+    const d = dock.drag;
+    if (!d || d.id !== event.pointerId) return;
+    dock.drag = null;
+    app.classList.remove("dock-dragging");
+    try {
+      handle.releasePointerCapture(event.pointerId);
+    } catch {}
+    if (!d.moved) {
+      if (cancelled) setCardHidden(dock.hidden);
+      return; // 只是点了一下：交给 click 处理
+    }
+    dock.suppressClick = true;
+    setTimeout(() => (dock.suppressClick = false), 350);
+    // 松手前最后 100ms 的速度（px/ms，向下为正）。≥0.4 算「快甩」，不管拖了多远。
+    d.samples.push({ t: event.timeStamp, y: event.clientY });
+    const recent = d.samples.filter((p) => event.timeStamp - p.t <= 100);
+    const first = recent[0];
+    const last = recent[recent.length - 1];
+    const v = recent.length > 1 && last.t > first.t ? (last.y - first.y) / (last.t - first.t) : 0;
+    const cardH = card.offsetHeight || 1;
+    let hide = dock.hidden;
+    if (!cancelled) {
+      if (!dock.hidden) hide = dock.y > cardH * 0.25 || v > 0.4;
+      else hide = !(d.max - dock.y > cardH * 0.25 || v < -0.4);
+    }
+    if (d.kb) {
+      if (hide) hideAfterKeyboard();
+      return;
+    }
+    setCardHidden(hide);
+  }
+  handle.addEventListener("pointerup", (event) => finish(event, false));
+  handle.addEventListener("pointercancel", (event) => finish(event, true));
+
+  // 点一下 / 键盘回车 / 读屏「双击」都走 click
+  handle.addEventListener("click", () => {
+    if (dock.suppressClick) return;
+    if (dock.hidden) setCardHidden(false);
+    else if (app.classList.contains("kb-open")) hideAfterKeyboard();
+    else setCardHidden(true);
+  });
+
+  // 藏着的时候来了新消息：把手旁边亮一个小点
+  new MutationObserver(() => {
+    if (dock.hidden) app.classList.add("has-unread");
+  }).observe(document.getElementById("messages"), { childList: true });
+}
+
 // 手机：四个页面轮流显示，一次只显示一个。
 // 电脑：聊天一直在；设置、记忆和笔记是浮在上面的玻璃面板；学习计划在右上角。
 function restoreRecordNodes() {
@@ -288,6 +478,7 @@ function showPage(name) {
   // 手机版靠这个标记决定要不要显示立绘和顶栏（只有聊天页显示）。
   document.querySelector(".app").dataset.page = name;
   if (name !== "chat") setSheet(false, { restoreFocus: false });
+  if (name !== "chat" && dock.hidden) setCardHidden(false, { instant: true });
   if (name !== "records") restoreRecordNodes();
   for (const page of pages) {
     const visible = desktop ? page === "chat" || page === name : page === name;
@@ -1042,7 +1233,8 @@ let cgPending = null;
 
 function cgApply(src) {
   const isPh = src === CG_PLACEHOLDER;
-  for (const id of ["cg", "cg-bg"]) {
+  for (const id of ["cg", "cg-bg", "cg-backdrop"]) {
+    if (id === "cg-backdrop" && !document.getElementById(id)) continue;
     const img = document.getElementById(id);
     img.src = src;
     img.classList.toggle("is-ph", isPh);
@@ -1198,6 +1390,33 @@ function readProvider() {
   return picked && picked.value === "gemini" ? "gemini" : "grok";
 }
 
+// ---------- 手机：对话框透明度（聊天卡片玻璃底色的不透明度，0.2–1） ----------
+function applyCardAlpha() {
+  const a = Number.isFinite(state.settings.cardAlpha) ? state.settings.cardAlpha : 0.6;
+  document.documentElement.style.setProperty("--card-alpha", String(a));
+}
+
+// ---------- 手机：底栏样式（solid 不透明 / glass 毛玻璃） ----------
+function applyNavStyle() {
+  const app = document.querySelector(".app");
+  app.dataset.nav = state.settings.navStyle === "glass" ? "glass" : "solid";
+}
+
+function fillNavStyle() {
+  const current = state.settings.navStyle === "glass" ? "glass" : "solid";
+  document.querySelectorAll('input[name="nav-style"]').forEach((radio) => {
+    radio.checked = radio.value === current;
+  });
+}
+
+function fillCardAlpha() {
+  const percent = Math.round((Number.isFinite(state.settings.cardAlpha) ? state.settings.cardAlpha : 0.6) * 100);
+  const slider = document.getElementById("card-alpha");
+  if (slider) slider.value = String(percent);
+  const out = document.getElementById("card-alpha-val");
+  if (out) out.textContent = percent + "%";
+}
+
 function fillSettings() {
   const configUrl = (window.STUDY_CONFIG && window.STUDY_CONFIG.workerUrl) || "";
   document.getElementById("config-url").textContent = configUrl || "（还没写）";
@@ -1205,6 +1424,8 @@ function fillSettings() {
   document.getElementById("access-code").value = accessCode();
   document.getElementById("mock-mode").checked = Boolean(state.settings.mockMode);
   fillProvider();
+  fillCardAlpha();
+  fillNavStyle();
   fillCardForm();
   renderCloudPanel();
 }
@@ -1402,6 +1623,13 @@ function bind() {
     editing = null;
     showPage("study");
   });
+  window.addEventListener("resize", fitAppHeight);
+  window.addEventListener("orientationchange", fitAppHeight);
+  window.addEventListener("pageshow", fitAppHeight);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) fitAppHeight();
+  });
+  bindDock();
   if (window.visualViewport) {
     window.visualViewport.addEventListener("resize", updateKeyboard);
     window.visualViewport.addEventListener("scroll", updateKeyboard);
@@ -1421,6 +1649,8 @@ function bind() {
   // 拖动窗口宽度跨过 900px 时，重新摆一次页面。
   desktopQuery.addEventListener("change", () => {
     setSheet(false, { restoreFocus: false });
+    setCardHidden(false, { instant: true });
+    fitAppHeight();
     updateKeyboard();
     if (!isDesktop() && currentPage === "records") {
       const tab = currentRecords;
@@ -1653,6 +1883,24 @@ function bind() {
     persist();
     toast("设置已保存");
     refreshStatus();
+  });
+
+  // 对话框透明度：拖的时候实时变，松手存起来。
+  const alphaSlider = document.getElementById("card-alpha");
+  alphaSlider.addEventListener("input", () => {
+    state.settings.cardAlpha = Math.min(1, Math.max(0.2, Number(alphaSlider.value) / 100));
+    applyCardAlpha();
+    fillCardAlpha();
+  });
+  alphaSlider.addEventListener("change", persist);
+
+  // 底栏样式：点一下就生效，马上存起来。
+  document.querySelectorAll('input[name="nav-style"]').forEach((radio) => {
+    radio.addEventListener("change", () => {
+      state.settings.navStyle = radio.value === "glass" ? "glass" : "solid";
+      applyNavStyle();
+      persist();
+    });
   });
 
   // 换模型不用再点「保存设置」：点一下就生效，下一句话就用新的。
@@ -2011,6 +2259,8 @@ function bootCloud() {
 }
 
 function renderAll() {
+  applyCardAlpha();
+  applyNavStyle();
   renderChat();
   renderPlans();
   renderCheckins();
@@ -2032,6 +2282,8 @@ function boot() {
   showPage(isDesktop() ? "chat" : hash || "chat");
   refreshStatus();
   updateKeyboard();
+  fitAppHeight();
+  showDiag();
 }
 
 boot();

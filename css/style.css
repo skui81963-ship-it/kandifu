@@ -82,7 +82,9 @@ button { cursor: pointer; }
 .sheet-backdrop,
 .sheet-only,
 .desktop-records-entry,
-.close-btn { display: none; }
+.close-btn,
+.card-handle,
+.cg-backdrop { display: none; }
 
 .app-header {
   display: grid;
@@ -318,6 +320,8 @@ nav button.active {
 
 /* 比 .stack 更具体，避免手机上把电脑专用入口露出来。 */
 .stack.desktop-records-entry { display: none; }
+/* 「对话框透明度」只在手机版显示（电脑版的玻璃是固定的） */
+.stack.alpha-block { display: none; }
 
 .stack label { display: flex; flex-direction: column; gap: 6px; font-size: 0.92rem; }
 
@@ -815,20 +819,23 @@ code {
     width: 100%;
     max-width: 100%;
     height: 100%;
-    height: 100dvh;
-    min-height: 100dvh;
-    min-height: -webkit-fill-available;
+    margin: 0;
     overflow: hidden;
+    background: #fffcf7;                 /* 和底栏同色：万一哪里露出一条边，也不是白的 */
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
   }
 
+  /* 整个 App 钉在屏幕上：不再用 100dvh / -webkit-fill-available 量高度。
+     --app-h 由 app.js 的 fitAppHeight() 写（主屏幕 App 里 100dvh 可能比屏幕矮一个状态栏）；没写时就用 100%。 */
   .app {
+    position: fixed;
+    top: 0;
+    left: 0;
     width: 100%;
     max-width: 100%;
-    height: 100%;
-    height: 100dvh;
-    min-height: -webkit-fill-available;
+    height: var(--app-h, 100%);
+    min-height: 0;
     margin: 0;
     border-radius: 0;
     overflow: hidden;
@@ -873,9 +880,22 @@ code {
 
   nav {
     flex: none;
+    position: relative;
+    z-index: 3;
     padding-bottom: var(--sab);
     border-top: 0;
+    background: #fffcf7;                 /* 实色，和 html/body 底色一样，底下不会露出别的颜色 */
     box-shadow: 0 -1px 0 var(--line);
+  }
+  /* 底栏「毛玻璃」（设置 → 底栏样式）：和对话框同一套模糊（18px）和透明度（--card-alpha）。
+     四个页面都一样。底栏自己带底部安全区的 padding，所以毛玻璃一直铺到屏幕最底。 */
+  .app[data-nav="glass"] nav {
+    background: rgba(255, 252, 247, var(--card-alpha, 0.6));
+    -webkit-backdrop-filter: blur(18px) saturate(1.2);
+    backdrop-filter: blur(18px) saturate(1.2);
+  }
+  @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+    .app[data-nav="glass"] nav { background: rgba(255, 252, 247, calc(0.8 + 0.2 * var(--card-alpha, 0.6))); }
   }
   nav button {
     height: 49px;
@@ -942,118 +962,159 @@ code {
   }
   .cg-stage .cg-bg.is-ph { opacity: 0.2; }
 
-  /* 顶栏浮在立绘上：名字条在左，计 / 记 / ⚙ 三颗 44px 的按钮在右 */
-  .app[data-page="chat"] .app-header {
+  /* ---------- 手机聊天页：整屏的模糊底 ----------
+     对话框藏起来后，立绘下面那半屏露出来的是这一层：和 .cg-bg 同一张图、同样的模糊（blur 36px）。
+     它排在 .cg-stage 前面，所以压在立绘和卡片的下面。立绘区本身（大小、位置、裁切）完全不动。 */
+  .app[data-page="chat"] .cg-backdrop {
+    display: block;
     position: absolute;
-    top: 0;
+    inset: -40px;
+    width: calc(100% + 80px);
+    height: calc(100% + 80px);
+    z-index: 0;
+    object-fit: cover;
+    filter: blur(36px) saturate(1.1);
+    opacity: 0.45;
+    pointer-events: none;
+  }
+  .app[data-page="chat"] .cg-backdrop.is-ph { opacity: 0.2; }
+
+
+  /* ---------- 手机聊天页：顶栏整条拿掉 ----------
+     名字条、连接状态、计 / 记 / ⚙ 在手机上全部不显示，顶部留空，立绘一直铺到屏幕最上沿。
+     只用 display:none 藏起来，元素还在页面里（电脑版要用，app.js 也还会读写它们，所以不会报错）。
+     计划表抽屉和它的遮罩跟着一起藏：手机上没有入口了，计划在「学习」页看。 */
+  .app .app-header,
+  .app .plan-widget,
+  .app .sheet-backdrop { display: none !important; }
+
+
+  /* ---------- 对话卡片：毛玻璃，可以整块藏起来 ----------
+     上半屏是立绘（46%，和现在一样），下半屏是对话卡片 + 底栏，它们浮在整屏的模糊底上。
+     卡片高度 = 屏高 54% - 31px - 底部安全区：393×852 时 395px，上沿 y=374。 */
+  /* 卡片在排版里的位置和现在一样：立绘占 46%（在排版里），卡片接在它下面、再用 margin-top:-18px 往上盖 18px。
+     藏起来时整块往下平移（transform），不改排版，所以立绘不动。 */
+  .app[data-page="chat"] main {
+    flex: 1 1 auto;
+    min-height: 0;
+    margin-top: -18px;
+    overflow: visible;
+    position: relative;
+    z-index: 2;
+  }
+  #page-chat {
+    position: relative;
+    isolation: isolate;
+    height: 100%;
+    overflow: visible;           /* 把手的点按区域要伸出卡片上沿 */
+    --glass-a: var(--card-alpha, 0.6);
+    transform: translateY(var(--dock-y, 0px));
+  }
+  /* 玻璃板：单独一层，藏起来时可以整层去掉，只剩把手 */
+  #page-chat::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: 24px 24px 0 0;
+    background: rgba(255, 252, 247, var(--glass-a));
+    -webkit-backdrop-filter: blur(18px) saturate(1.2);
+    backdrop-filter: blur(18px) saturate(1.2);
+    box-shadow: 0 -6px 22px rgba(60, 40, 20, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+    pointer-events: none;
+  }
+  /* 不支持 backdrop-filter 的旧系统：没有模糊，就把底色垫实一些，保证字看得清 */
+  @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+    #page-chat::after { background: rgba(255, 252, 247, calc(0.8 + 0.2 * var(--glass-a))); }
+  }
+  /* 顶上留 16px 给把手 */
+  #page-chat::before { content: ""; flex: none; height: 16px; }
+
+  /* 把手：看得见的是 36×5 的短横条，能点的是 44px 高、整张卡片宽的一条 */
+  .card-handle {
+    display: block;
+    position: absolute;
+    z-index: 3;
     left: 0;
     right: 0;
-    z-index: 5;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 44px 44px 44px;
-    column-gap: 8px;
-    align-items: center;
-    padding: max(14px, calc(var(--sat) + 8px)) calc(12px + var(--sar)) 0 calc(12px + var(--sal));
-    pointer-events: none;
-  }
-  .app[data-page="chat"] .app-header .avatar,
-  .app[data-page="chat"] .app-header .who p { display: none; }
-  .app[data-page="chat"] .app-header > * { pointer-events: auto; }
-
-  .app[data-page="chat"] .who {
-    grid-column: 1;
-    grid-row: 1;
-    position: relative;
+    top: -14px;
     height: 44px;
-    padding: 4px 8px 0 30px;
-    border-radius: 22px;
-    background: rgba(255, 252, 247, 0.42);
-    border: 1px solid rgba(255, 255, 255, 0.55);
-    -webkit-backdrop-filter: blur(12px) saturate(1.3);
-    backdrop-filter: blur(12px) saturate(1.3);
-    overflow: hidden;
-    pointer-events: none;
-  }
-  .app[data-page="chat"] .who::before {
-    content: "";
-    position: absolute;
-    left: 13px;
-    top: 50%;
-    width: 10px;
-    height: 10px;
-    margin-top: -5px;
-    border-radius: 50%;
-    background: var(--gold-deep);
-  }
-  .app[data-page="chat"] .who h1 {
-    font-size: 15px;
-    line-height: 20px;
-    letter-spacing: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .app[data-page="chat"] .status {
-    grid-column: 1;
-    grid-row: 1;
-    align-self: end;
-    justify-self: start;
-    margin: 0 0 6px 33px;
-    max-width: calc(100% - 46px);
     padding: 0;
     border: 0;
-    background: none;
-    color: var(--muted);
-    font-size: 11px;
-    line-height: 14px;
-    white-space: nowrap;
-    pointer-events: none;
-    z-index: 1;
+    background: transparent;
+    touch-action: none;
+    -webkit-tap-highlight-color: transparent;
+    cursor: grab;
   }
-
-  .app[data-page="chat"] .gear,
-  .app[data-page="chat"] .plan-fab {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    grid-row: 1;
-    width: 44px;
-    height: 44px;
-    padding: 0;
-    border-radius: 50%;
-    border: 1px solid rgba(255, 255, 255, 0.6);
-    background: rgba(255, 252, 247, 0.58);
-    -webkit-backdrop-filter: blur(12px) saturate(1.3);
-    backdrop-filter: blur(12px) saturate(1.3);
-    color: var(--gold-deep);
-    font-size: 1.15rem;
-    line-height: 1;
-  }
-  .app[data-page="chat"] .plan-fab { grid-column: 2; font-family: var(--serif); font-size: 1rem; font-weight: 600; }
-  .app[data-page="chat"] .journal-btn { grid-column: 3; font-family: var(--serif); font-size: 1rem; font-weight: 600; }
-  .app[data-page="chat"] #gear { grid-column: 4; }
-  .app[data-page="chat"] .gear[aria-expanded="true"],
-  .app[data-page="chat"] .plan-fab[aria-expanded="true"] { background: rgba(255, 255, 255, 0.9); }
-
-  /* 对话卡片：纸色，上圆角，上沿盖住立绘 18px */
-  .app[data-page="chat"] main { overflow: visible; position: relative; z-index: 2; }
-  #page-chat {
-    margin-top: -18px;
-    border-radius: 24px 24px 0 0;
-    overflow: hidden;
-    background: rgba(255, 252, 247, 0.94);
-    -webkit-backdrop-filter: blur(10px);
-    backdrop-filter: blur(10px);
-    box-shadow: 0 -6px 22px rgba(60, 40, 20, 0.14);
-  }
-  /* 把手：16px 高的一行，中间一根 36×4 的短横条 */
-  #page-chat::before {
+  .card-handle::before {
     content: "";
-    flex: none;
-    height: 16px;
-    background: linear-gradient(rgba(140, 98, 57, 0.32), rgba(140, 98, 57, 0.32)) center / 36px 4px no-repeat;
+    position: absolute;
+    left: 50%;
+    top: 14px;
+    width: 36px;
+    height: 5px;
+    margin-left: -18px;
+    border-radius: 3px;
+    background: rgba(110, 76, 42, 0.5);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
   }
+  .card-handle::after {              /* 藏起来后，有新消息时亮一个小点 */
+    content: "";
+    position: absolute;
+    right: calc(50% - 34px);
+    top: 14px;
+    width: 8px;
+    height: 8px;
+    margin-top: -1.5px;
+    border-radius: 50%;
+    background: var(--gold-deep);
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85);
+    opacity: 0;
+  }
+  .app.card-hidden.has-unread .card-handle::after { opacity: 1; }
+  .app.card-hidden .card-handle::before {
+    width: 44px;
+    background: rgba(255, 255, 255, 0.92);
+    box-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
+  }
+
+  /* 底栏和卡片一起滑 */
+  .app[data-page="chat"] nav { transform: translateY(var(--dock-y, 0px)); }
+  .app.dock-anim[data-page="chat"] #page-chat,
+  .app.dock-anim[data-page="chat"] nav { transition: transform 0.28s ease; }
+  .app.dock-dragging { -webkit-user-select: none; user-select: none; }
+
+  /* 藏起来：卡片内容、玻璃板、底栏在滑完后一起 visibility:hidden（键盘、读屏、Tab 键都碰不到），只有把手还在 */
+  .app.card-hidden #page-chat > :not(.card-handle),
+  .app.card-hidden #page-chat::after,
+  .app.card-hidden nav {
+    visibility: hidden;
+    transition: visibility 0s linear 0.28s;
+  }
+  .app.card-hidden #page-chat > .card-handle { visibility: visible; }
+
+  /* 玻璃上直接放的小字（时间、「还没有消息」、提醒小卡片）：各自垫一块浅色小底，透明度调到 20% 也看得清。
+     人物和你的气泡本来就是实色的，不动。 */
+  #page-chat .time {
+    display: inline-block;
+    padding: 0 8px;
+    border-radius: 9px;
+    background: rgba(255, 252, 247, 0.72);
+    color: #4a4036;
+  }
+  #page-chat .empty {
+    width: fit-content;
+    margin: 12px auto;
+    padding: 4px 14px;
+    border-radius: 14px;
+    background: rgba(255, 252, 247, 0.72);
+    color: #4a4036;
+  }
+  #page-chat .bubble.reminder-set { background: rgba(255, 252, 247, 0.72); }
   #page-chat .messages {
+    /* 顶上 10px 淡出：气泡从玻璃里「长」出来，不会被硬切一刀 */
+    -webkit-mask-image: linear-gradient(transparent 0, #000 12px);
+    mask-image: linear-gradient(transparent 0, #000 12px);
     padding: 12px 14px 8px;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
@@ -1072,9 +1133,11 @@ code {
     min-height: 60px;
     padding: 8px 14px;
     border-top: 0;
-    box-shadow: inset 0 1px 0 var(--line);
+    background: transparent;            /* 输入区和卡片共用同一块玻璃 */
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
   }
   #page-chat .composer textarea {
+    background: rgba(255, 255, 255, 0.88);   /* 输入框始终够白，20% 透明度时也看得清字 */
     min-height: 44px;
     padding: 9px 16px;
     border-radius: 22px;
@@ -1088,14 +1151,62 @@ code {
     padding: 0 18px;
   }
 
-  /* ---------- 键盘起来：立绘压矮，底栏收起，输入框贴在键盘上 ---------- */
+  /* ---------- 键盘起来：立绘照旧压矮、底栏照旧收起，输入框贴在键盘上（和现在 main 一样） ---------- */
   .app.kb-open { padding-bottom: var(--kb); }
   .app.kb-open nav { display: none; }
   .app.kb-open[data-page="chat"] .cg-stage {
     flex: 0 0 auto;
-    /* 与顶栏 padding-top: max(14px, sat + 8px) + 按钮 44px 对齐，再留出卡片上盖 18px */
+    /* 顶栏已经拿掉，但它让出的那段高度保留：立绘的大小、裁切和现在一模一样 */
     min-height: calc(max(14px, var(--sat) + 8px) + 44px + 18px);
     max-height: 140px;
+  }
+
+  /* ---------- 设置里的「对话框透明度」滑块 ---------- */
+  .stack.alpha-block { display: flex; margin-bottom: 14px; }
+  .alpha-block .alpha-head { flex-direction: row; justify-content: space-between; align-items: baseline; }
+  .alpha-head output { font-weight: 700; color: var(--gold-deep); }
+  .alpha-block input[type="range"] {
+    width: 100%;
+    height: 44px;                 /* 点按区域 44px */
+    padding: 0;
+    margin: 0;
+    border: 0;
+    background: transparent;
+    accent-color: var(--gold-deep);
+  }
+  .alpha-block input[type="range"]:focus { box-shadow: none; }
+  .alpha-ends { display: flex; justify-content: space-between; margin-top: -6px; font-size: 12px; color: var(--muted); }
+  /* 预览：一条花纹底 + 一块和聊天卡片同样的玻璃，拖滑块时实时变 */
+  .alpha-preview {
+    position: relative;
+    height: 112px;
+    border-radius: 16px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    background:
+      radial-gradient(circle at 24% 38%, #fff3cf 0 22px, transparent 23px),
+      repeating-linear-gradient(135deg, #c9a574 0 14px, #e6cfa4 14px 28px);
+  }
+  .alpha-preview-card {
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    bottom: 0;
+    height: 66px;
+    padding: 10px 12px;
+    border-radius: 16px 16px 0 0;
+    background: rgba(255, 252, 247, var(--card-alpha, 0.6));
+    -webkit-backdrop-filter: blur(18px) saturate(1.2);
+    backdrop-filter: blur(18px) saturate(1.2);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  }
+  .alpha-preview-bubble {
+    display: inline-block;
+    padding: 6px 12px;
+    border-radius: 14px 14px 14px 5px;
+    background: #fff;
+    border: 1px solid var(--line);
+    font-size: 14px;
   }
 
   /* ---------- 计划表：从底部滑出的抽屉（电脑版仍在右上角） ---------- */
@@ -1236,26 +1347,13 @@ code {
 
   /* ---------- 矮屏 / 横屏（高度小于 500px）：把高度留给对话和表单 ---------- */
   @media (max-height: 500px) {
-    .app-header { grid-template-columns: 40px minmax(0, 1fr) auto; padding: 8px 12px 4px; padding-top: max(8px, var(--sat)); }
-    .avatar { width: 40px; height: 40px; }
-    .who h1 { font-size: 1.1rem; letter-spacing: 0.04em; }
     .meander { display: none; }
-
-    .app[data-page="chat"] .app-header {
-      grid-template-columns: minmax(0, 1fr) 36px 36px 36px;
-      padding: max(8px, var(--sat)) calc(12px + var(--sar)) 0 calc(12px + var(--sal));
-    }
-    .app[data-page="chat"] .who { height: 36px; padding-top: 1px; }
-    .app[data-page="chat"] .who h1 { font-size: 14px; line-height: 18px; }
-    .app[data-page="chat"] .status { margin-bottom: 3px; }
-    .app[data-page="chat"] .gear,
-    .app[data-page="chat"] .plan-fab { width: 36px; height: 36px; }
+    /* 横屏（高度小于 500px）：立绘照旧只占 20%，和现在 main 一样 */
     .app[data-page="chat"] .cg-stage { flex-basis: 20%; min-height: 0; }
     .app.kb-open[data-page="chat"] .cg-stage {
       flex-basis: auto;
       min-height: calc(max(8px, var(--sat)) + 36px + 18px);
     }
-    #page-chat::before { height: 10px; }
     nav button { height: 40px; }
     .plan-widget { height: 72dvh; max-height: calc(100dvh - var(--sat) - 8px); }
 
@@ -1272,7 +1370,9 @@ code {
 @media (max-width: 899px) and (prefers-reduced-motion: reduce) {
   .app[data-page="chat"] .cg-stage,
   .sheet-backdrop,
-  .plan-widget { transition: none; }
+  .plan-widget,
+  .app.dock-anim[data-page="chat"] #page-chat,
+  .app.dock-anim[data-page="chat"] nav { transition: none; }
 }
 
 /* 第二版：聊天里「已设提醒」的小卡片，和设置里的提醒列表 */

@@ -23,6 +23,10 @@
   line-height: 1;
   cursor: pointer;
 }
+/* 手机版：不再放悬浮的「练」按钮（入口改走 data-open-fitness，见设计稿 §6） */
+@media (max-width: 899px) {
+  .fit-open-btn { display: none; }
+}
 @media (min-width: 900px) {
   .fit-open-btn {
     right: auto;
