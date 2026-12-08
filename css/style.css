@@ -80,6 +80,7 @@ button { cursor: pointer; }
 .desktop-records-entry,
 .close-btn,
 .card-handle,
+.card-glass,
 .cg-backdrop { display: none; }
 
 .app-header {
@@ -756,7 +757,9 @@ code {
   }
 
   /* 整个 App 钉在屏幕上：不再用 100dvh / -webkit-fill-available 量高度。
-     --app-h 由 app.js 的 fitAppHeight() 写（主屏幕 App 里 100dvh 可能比屏幕矮一个状态栏）；没写时就用 100%。 */
+     --app-h 由 app.js 的 fitAppHeight() 写，永远等于视口的真实高度（innerHeight）；没写时就用 100%。
+     网页画不到视口外面：主屏幕 App 里视口有时比屏幕矮 59px，下面那条是系统用页面背景色填的纯色，
+     所以 App 不能比视口高，否则底栏会被裁掉（见 fitAppHeight 的说明）。 */
   .app {
     position: fixed;
     top: 0;
@@ -771,6 +774,10 @@ code {
     padding-left: var(--sal);
     padding-right: var(--sar);
   }
+
+  /* 视口比屏幕矮（主屏幕 App，--vp-gap = 差的那几 px）：Home 横条在视口外面那条纯色里，
+     底栏的底部安全区先扣掉这段，免得底栏下面再垫一截空白。 */
+  .app.short-vp { --sab: max(0px, calc(env(safe-area-inset-bottom, 0px) - var(--vp-gap, 0px))); }
 
   /* 禁止输入框聚焦时 iOS 自动放大页面 */
   input,
@@ -891,9 +898,11 @@ code {
   }
   .cg-stage .cg-bg.is-ph { opacity: 0.2; }
 
-  /* ---------- 手机聊天页：整屏的模糊底 ----------
-     对话框藏起来后，立绘下面那半屏露出来的是这一层：和 .cg-bg 同一张图、同样的模糊（blur 36px）。
-     它排在 .cg-stage 前面，所以压在立绘和卡片的下面。立绘区本身（大小、位置、裁切）完全不动。 */
+  /* ---------- 手机聊天页：整屏的底图（对话框后面能看到的东西）----------
+     和 .cg-bg 同一张图，铺满整屏，排在 .cg-stage 前面，所以压在立绘和卡片的下面；立绘区本身（大小、位置、裁切）完全不动。
+     · 对话框展开时：这一层是清楚的（不预先模糊），对话框那块毛玻璃（#card-glass 的 backdrop-filter）负责把它糊掉，
+       所以透过对话框能隐约看到立绘；立绘本身保持清楚。
+     · 对话框藏起来时：这一层自己变成模糊底（blur 36px、不透明度 0.45），下半屏露出来的就是它。 */
   .app[data-page="chat"] .cg-backdrop {
     display: block;
     position: absolute;
@@ -902,11 +911,27 @@ code {
     height: calc(100% + 80px);
     z-index: 0;
     object-fit: cover;
+    object-position: center 4%;
+    filter: blur(0px) saturate(1.1);
+    opacity: 0.95;
+    pointer-events: none;
+    transition: filter 0.28s ease, opacity 0.28s ease;
+  }
+  .app[data-page="chat"].card-hidden .cg-backdrop {
     filter: blur(36px) saturate(1.1);
     opacity: 0.45;
-    pointer-events: none;
   }
-  .app[data-page="chat"] .cg-backdrop.is-ph { opacity: 0.2; }
+  /* 没有角色卡（占位图）：两种状态都是淡淡的模糊底，和以前一样 */
+  .app[data-page="chat"] .cg-backdrop.is-ph,
+  .app[data-page="chat"].card-hidden .cg-backdrop.is-ph {
+    filter: blur(36px) saturate(1.1);
+    opacity: 0.2;
+  }
+  /* 视口比屏幕矮（主屏幕 App）：最后 120px 淡成奶油色，和视口下面那条系统填的纯色接上，不留硬边 */
+  .app.short-vp[data-page="chat"] .cg-backdrop {
+    -webkit-mask-image: linear-gradient(#000 calc(100% - 160px), transparent calc(100% - 40px));
+    mask-image: linear-gradient(#000 calc(100% - 160px), transparent calc(100% - 40px));
+  }
 
   /* ---------- 手机聊天页：顶栏整条拿掉 ----------
      名字条、连接状态、计 / 记 / ⚙ 在手机上全部不显示，顶部留空，立绘一直铺到屏幕最上沿。
@@ -928,28 +953,30 @@ code {
   }
   #page-chat {
     position: relative;
-    isolation: isolate;
+    z-index: 1;
     height: 100%;
     overflow: visible;           /* 把手的点按区域要伸出卡片上沿 */
-    --glass-a: var(--card-alpha, 0.6);
     transform: translateY(var(--dock-y, 0px));
   }
-  /* 玻璃板：单独一层，藏起来时可以整层去掉，只剩把手 */
-  #page-chat::after {
-    content: "";
+  /* 对话框的毛玻璃板：一块真元素（#card-glass，在 main 里、#page-chat 前面），和 #page-chat 同样大、同样滑。
+     它不在被 transform 的 #page-chat 里面，也不是伪元素，iOS 的 backdrop-filter 才稳定生效。
+     背景是半透明奶油色（透明度 = 设置里的「对话框透明度」）+ 模糊：后面的整屏底图透过来，被糊成一团。 */
+  .app[data-page="chat"] .card-glass {
+    display: block;
     position: absolute;
     inset: 0;
-    z-index: -1;
+    z-index: 0;
     border-radius: 24px 24px 0 0;
-    background: rgba(255, 252, 247, var(--glass-a));
+    background: rgba(255, 252, 247, var(--card-alpha, 0.6));
     -webkit-backdrop-filter: blur(18px) saturate(1.2);
     backdrop-filter: blur(18px) saturate(1.2);
     box-shadow: 0 -6px 22px rgba(60, 40, 20, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.6);
     pointer-events: none;
+    transform: translateY(var(--dock-y, 0px));
   }
   /* 不支持 backdrop-filter 的旧系统：没有模糊，就把底色垫实一些，保证字看得清 */
   @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
-    #page-chat::after { background: rgba(255, 252, 247, calc(0.8 + 0.2 * var(--glass-a))); }
+    .app[data-page="chat"] .card-glass { background: rgba(255, 252, 247, calc(0.8 + 0.2 * var(--card-alpha, 0.6))); }
   }
   /* 顶上留 16px 给把手 */
   #page-chat::before { content: ""; flex: none; height: 16px; }
@@ -1005,16 +1032,18 @@ code {
   /* 底栏和卡片一起滑 */
   .app[data-page="chat"] nav { transform: translateY(var(--dock-y, 0px)); }
   .app.dock-anim[data-page="chat"] #page-chat,
+  .app.dock-anim[data-page="chat"] .card-glass,
   .app.dock-anim[data-page="chat"] nav { transition: transform 0.28s ease; }
   .app.dock-dragging { -webkit-user-select: none; user-select: none; }
 
   /* 藏起来：卡片内容、玻璃板、底栏在滑完后一起 visibility:hidden（键盘、读屏、Tab 键都碰不到），只有把手还在 */
   .app.card-hidden #page-chat > :not(.card-handle),
-  .app.card-hidden #page-chat::after,
+  .app.card-hidden .card-glass,
   .app.card-hidden nav {
     visibility: hidden;
     transition: visibility 0s linear 0.28s;
   }
+  .app.dock-anim.card-hidden[data-page="chat"] .card-glass { transition: transform 0.28s ease, visibility 0s linear 0.28s; }
   .app.card-hidden #page-chat > .card-handle { visibility: visible; }
 
   /* 玻璃上直接放的小字（时间、「还没有消息」、提醒小卡片）：各自垫一块浅色小底，透明度调到 20% 也看得清。
@@ -1162,7 +1191,10 @@ code {
 
 @media (max-width: 899px) and (prefers-reduced-motion: reduce) {
   .app[data-page="chat"] .cg-stage,
+  .app[data-page="chat"] .cg-backdrop,
   .app.dock-anim[data-page="chat"] #page-chat,
+  .app.dock-anim[data-page="chat"] .card-glass,
+  .app.dock-anim.card-hidden[data-page="chat"] .card-glass,
   .app.dock-anim[data-page="chat"] nav { transition: none; }
 }
 

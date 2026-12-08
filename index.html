@@ -76,6 +76,8 @@
       </svg>
 
       <main>
+        <!-- 手机版：对话框的毛玻璃板。单独一块真元素（不是伪元素），跟着对话框一起滑；电脑版不显示。 -->
+        <div id="card-glass" class="card-glass" aria-hidden="true"></div>
         <section id="page-chat" class="page">
           <!-- 手机版：把手。往下拖或点一下，把对话框和底栏一起藏起来，只看立绘；电脑版不显示。 -->
           <button id="card-handle" class="card-handle" type="button" aria-controls="page-chat" aria-expanded="true" aria-label="收起对话框"></button>
@@ -366,6 +368,15 @@
                 </label>
               </div>
               <button class="btn danger" type="button" id="clear-data">清空聊天和学习记录</button>
+            </div>
+
+            <div class="stack settings-block">
+              <h3>显示排查</h3>
+              <p class="hint">屏幕底部、底栏显示不对时，打开它：左上角会出现一小块黑底绿字，截图发给我就能定位。平时不用开。</p>
+              <label class="checkline">
+                <input id="diag-on" type="checkbox" />
+                <span>显示排查信息</span>
+              </label>
             </div>
           </div>
         </section>

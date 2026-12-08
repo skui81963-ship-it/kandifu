@@ -215,51 +215,117 @@ function updateKeyboard() {
 }
 
 // ---------- 手机：整屏高度 ----------
-// 「添加到主屏幕」打开时，iPhone 的 100dvh 可能比屏幕矮一个状态栏的高度，
-// 底下就会露出一条白边。这里在 iOS 主屏幕 App 里直接按屏幕高度算，写进 --app-h。
-// 只在 iOS 主屏幕 App（navigator.standalone）+ 竖屏 + 和屏幕只差一个状态栏时才加高；
-// 键盘把窗口压矮时（差很多）不加，仍然用 innerHeight。
+// 网页只能在系统给它的「视口」里画东西，超出的部分会被裁掉：
+//   iPhone 主屏幕 App 里，视口有时比屏幕矮一个状态栏（393×852 的屏幕上视口只有 793），
+//   视口下面那 59px 是系统用页面背景色（html 的 background-color）填的纯色，网页画不进去。
+// 所以 App 的高度永远只取 innerHeight（视口的真实高度）——之前把它强行撑到屏幕高度（852），
+// 底栏的下半截就被裁掉了（标签只剩上半个字），藏起对话框时把手也停在了视口外沿。
+// 视口比屏幕矮时（只看主屏幕 App、竖屏、差在 80px 以内，键盘把窗口压矮时差得多，不算），
+// 给 .app 加 short-vp 和 --vp-gap（差多少 px）：
+//   · 底部安全区先扣掉这 59px（Home 横条其实在视口外面那条纯色里，底栏不用再垫 34px）；
+//   · 聊天页的模糊底在最后一段淡成奶油色，和下面那条纯色接上，不留硬边。
+// 只认 iOS 主屏幕 App（navigator.standalone 只有它有）：安卓、普通浏览器、电脑都不动。
+function isIosHomeScreenApp() {
+  return window.navigator.standalone === true;
+}
+
 function fitAppHeight() {
   const app = document.querySelector(".app");
   if (isDesktop()) {
     app.style.removeProperty("--app-h");
+    app.style.removeProperty("--vp-gap");
+    app.classList.remove("short-vp");
     return;
   }
-  let h = window.innerHeight;
+  const h = window.innerHeight;
+  app.style.setProperty("--app-h", h + "px");
   const portrait = window.innerHeight >= window.innerWidth;
   const screenH = Math.max(window.screen.width, window.screen.height);
-  if (window.navigator.standalone === true && portrait && screenH - h > 0 && screenH - h <= 80) h = screenH;
-  app.style.setProperty("--app-h", h + "px");
+  const gap = isIosHomeScreenApp() && portrait ? screenH - h : 0;
+  const short = gap > 0 && gap <= 80;
+  app.classList.toggle("short-vp", short);
+  app.style.setProperty("--vp-gap", (short ? gap : 0) + "px");
   refreshDock();
 }
 
-// 调试开关：地址后面加 ?diag=1，左上角显示几个高度数字，截图发给设计师。
+// ---------- 排查信息（设置 → 显示排查）----------
+// 左上角一块黑底绿字，显示高度、安全区、是不是主屏幕 App 等。主屏幕 App 里没有地址栏，
+// 加不了 ?diag=1，所以在设置里放了开关（存在这台浏览器里）；?diag=1 仍然可以用。
+const DIAG_KEY = "kandifu.diag";
+let diagTimer = 0;
+
+function diagWanted() {
+  if (/[?&]diag=1/.test(location.search)) return true;
+  try {
+    return localStorage.getItem(DIAG_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function setDiag(on) {
+  try {
+    if (on) localStorage.setItem(DIAG_KEY, "1");
+    else localStorage.removeItem(DIAG_KEY);
+  } catch {}
+  showDiag();
+}
+
 function showDiag() {
-  if (!/[?&]diag=1/.test(location.search)) return;
+  const old = document.getElementById("diag-box");
+  const oldProbe = document.getElementById("diag-probe");
+  if (!diagWanted()) {
+    if (old) old.remove();
+    if (oldProbe) oldProbe.remove();
+    clearInterval(diagTimer);
+    diagTimer = 0;
+    return;
+  }
+  if (old) return;
   const box = document.createElement("pre");
-  box.style.cssText = "position:fixed;left:6px;top:calc(env(safe-area-inset-top) + 6px);z-index:9999;margin:0;padding:6px 8px;border-radius:8px;background:rgba(0,0,0,.72);color:#9f9;font:11px/1.35 monospace;pointer-events:none";
+  box.id = "diag-box";
+  box.style.cssText =
+    "position:fixed;left:6px;top:calc(env(safe-area-inset-top) + 6px);z-index:9999;margin:0;padding:6px 8px;border-radius:8px;background:rgba(0,0,0,.78);color:#9f9;font:11px/1.35 monospace;pointer-events:none;white-space:pre";
   document.body.appendChild(box);
   const probe = document.createElement("div");
-  probe.style.cssText = "position:fixed;left:0;top:0;width:0;visibility:hidden";
+  probe.id = "diag-probe";
+  probe.style.cssText = "position:fixed;left:0;top:0;width:0;visibility:hidden;pointer-events:none";
   document.body.appendChild(probe);
   const tick = () => {
     const vv = window.visualViewport;
-    const app = document.querySelector(".app").getBoundingClientRect();
-    const out = [];
+    const appEl = document.querySelector(".app");
+    const app = appEl.getBoundingClientRect();
+    const navEl = document.getElementById("nav");
+    const nav = navEl.getBoundingClientRect();
+    const units = [];
+    probe.style.height = "";
     for (const unit of ["vh", "dvh", "svh", "lvh"]) {
       probe.style.height = "100" + unit;
-      out.push(unit + "=" + Math.round(probe.getBoundingClientRect().height));
+      units.push(unit + "=" + Math.round(probe.getBoundingClientRect().height));
     }
+    probe.style.height = "0";
+    // env(safe-area-inset-*)：用一个 padding 取出来
+    probe.style.padding = "env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)";
+    const cs = getComputedStyle(probe);
+    const env = [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft].map((v) => Math.round(parseFloat(v) || 0));
+    probe.style.padding = "0";
+    const modes = ["standalone", "fullscreen", "minimal-ui", "browser"].filter((m) => window.matchMedia("(display-mode: " + m + ")").matches);
+    const handle = document.getElementById("card-handle").getBoundingClientRect();
+    const html = getComputedStyle(document.documentElement).backgroundColor;
     box.textContent =
-      "innerH " + window.innerHeight + "  outerH " + window.outerHeight + "\n" +
-      "screenH " + window.screen.height + "  vv.h " + (vv ? Math.round(vv.height) : "-") + "\n" +
-      out.join(" ") + "\n" +
-      "app bottom " + Math.round(app.bottom) + "  standalone " + window.navigator.standalone + "\n" +
-      "--app-h " + (document.querySelector(".app").style.getPropertyValue("--app-h") || "-");
+      "innerH " + window.innerHeight + "  innerW " + window.innerWidth + "  outerH " + window.outerHeight + "\n" +
+      "screen " + window.screen.width + "x" + window.screen.height + "  vv.h " + (vv ? Math.round(vv.height) : "-") + "  vv.top " + (vv ? Math.round(vv.offsetTop) : "-") + "\n" +
+      units.join(" ") + "\n" +
+      "env 上/右/下/左 " + env.join(" / ") + "\n" +
+      "display-mode " + (modes.join(",") || "-") + "  navigator.standalone " + window.navigator.standalone + "\n" +
+      "app " + Math.round(app.top) + "→" + Math.round(app.bottom) + "  nav " + Math.round(nav.top) + "→" + Math.round(nav.bottom) + "\n" +
+      "handle " + Math.round(handle.top) + "→" + Math.round(handle.bottom) + "  page " + (appEl.dataset.page || "-") + (appEl.classList.contains("card-hidden") ? " (藏起)" : "") + "\n" +
+      "--app-h " + (appEl.style.getPropertyValue("--app-h") || "-") + "  --vp-gap " + (appEl.style.getPropertyValue("--vp-gap") || "-") + "  short-vp " + appEl.classList.contains("short-vp") + "\n" +
+      "html 底色 " + html;
   };
   tick();
   window.addEventListener("resize", tick);
-  setInterval(tick, 1000);
+  diagTimer = setInterval(tick, 1000);
 }
 
 // ---------- 手机：对话卡片可以藏起来 ----------
@@ -1805,6 +1871,11 @@ function bind() {
       persist();
     });
   });
+
+  // 显示排查信息（主屏幕 App 里没法加 ?diag=1，所以放在设置里）。
+  const diagBox = document.getElementById("diag-on");
+  diagBox.checked = diagWanted();
+  diagBox.addEventListener("change", () => setDiag(diagBox.checked));
 
   // 换模型不用再点「保存设置」：点一下就生效，下一句话就用新的。
   document.querySelectorAll('input[name="provider"]').forEach((radio) => {
