@@ -204,6 +204,22 @@ main { flex: 1; min-height: 0; display: flex; }
 
 .msg.user .time { text-align: right; }
 
+/* 聊天里的「已记进健身记录 · 查看」小标签（手机、电脑都有）：样子像时间那一行，小一点 */
+.workout-chip {
+  display: inline-flex;
+  align-items: center;
+  margin: 0 0 0 8px;
+  padding: 1px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(176, 144, 96, 0.4);
+  background: rgba(255, 252, 247, 0.72);
+  color: var(--gold-deep);
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+.workout-chip:hover { background: rgba(255, 252, 247, 0.95); }
+
 .sources {
   display: flex;
   flex-wrap: wrap;

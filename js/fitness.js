@@ -6,7 +6,7 @@
 (function () {
   var cache = null;
   var days = 7;
-  var seenMarkers = {};
+  var seenMarkers = {}; // 标记原文 → "ok"（后端收下了 / 已记过）或 "fail"（后端明确拒绝）
   var panel = null;
   var opener = null;
 
@@ -82,18 +82,37 @@
     MARKER.lastIndex = 0;
     while ((m = MARKER.exec(text))) {
       var item = parseMarker(m[1]);
-      if (item && !seenMarkers[m[1]]) {
-        seenMarkers[m[1]] = true;
-        list.push(item);
+      if (!item) continue;
+      if (!seenMarkers[m[1]]) {
+        seenMarkers[m[1]] = "pending";
+        list.push({ key: m[1], item: item });
       }
     }
     var saved = 0;
+    // 这条回复里之前就记过（后端收下过）的标记，也算「记上了」。
+    var already = 0;
+    var counted = {};
+    MARKER.lastIndex = 0;
+    while ((m = MARKER.exec(text))) {
+      var isNew = list.some(function (x) { return x.key === m[1]; });
+      if (!isNew && !counted[m[1]] && parseMarker(m[1]) && seenMarkers[m[1]] === "ok") {
+        counted[m[1]] = true;
+        already += 1;
+      }
+    }
+    var unknown = false; // 有一条不知道成没成（网络断了、超时）：宁可不出小标签
     for (var i = 0; i < list.length; i += 1) {
       try {
-        await api("/api/fitness/workout", { method: "POST", body: JSON.stringify(list[i]) });
+        await api("/api/fitness/workout", { method: "POST", body: JSON.stringify(list[i].item) });
+        seenMarkers[list[i].key] = "ok";
         saved += 1;
       } catch (e) {
         // 没开数据库或没网：安静地跳过，聊天不受影响。
+        if (e && e.status) seenMarkers[list[i].key] = "fail"; // 后端明确拒绝
+        else {
+          delete seenMarkers[list[i].key]; // 网络断了：下次还能再试
+          unknown = true;
+        }
       }
     }
     if (saved) {
@@ -101,7 +120,7 @@
       if (typeof toast === "function") toast("已记到健身记录");
       if (panel && !panel.hidden) refresh();
     }
-    return saved;
+    return { saved: saved + already, unknown: unknown };
   }
 
   // ── 面板 ──

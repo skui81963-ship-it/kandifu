@@ -611,7 +611,45 @@ function messageNode(message) {
     col.appendChild(list);
   }
   wrap.appendChild(col);
+  if (message.role !== "user" && message.workoutLogged) attachWorkoutChip(wrap);
   return wrap;
+}
+
+// logMarkers 现在返回 { saved, unknown }。兼容旧写法（只返回数字）。
+async function markWorkoutLogged(replyId, pending) {
+  let result;
+  try {
+    result = await pending;
+  } catch {
+    return;
+  }
+  const saved = typeof result === "number" ? result : result && result.saved;
+  const unknown = Boolean(result && typeof result === "object" && result.unknown);
+  if (!(saved > 0) || unknown) return;
+  const message = state.messages.find((item) => item.id === replyId);
+  if (!message || message.workoutLogged) return;
+  message.workoutLogged = true; // 存在聊天记录里，刷新后小标签还在
+  persist();
+  const article = document.querySelector('.msg[data-id="' + CSS.escape(replyId) + '"]');
+  if (article) attachWorkoutChip(article);
+}
+
+function attachWorkoutChip(article) {
+  const col = article.querySelector(".msg-col");
+  if (!col || col.querySelector(".workout-chip")) return;
+  const chip = document.createElement("button");
+  chip.type = "button";
+  chip.className = "workout-chip";
+  chip.setAttribute("data-open-fitness", ""); // js/fitness.js 的全局点击监听会打开健身面板
+  chip.setAttribute("aria-label", "已记进健身记录，查看健身记录");
+  chip.textContent = "已记进健身记录 · 查看";
+  // 放在时间那一行里：时间 → 小标签 → 小喇叭，不另起一行
+  const time = col.querySelector(":scope > .time");
+  if (time) {
+    const tts = time.querySelector(".tts-btn"); // 小喇叭（js/tts.js）在的话，小标签放在它前面
+    if (tts) tts.before(chip);
+    else time.appendChild(chip);
+  } else col.appendChild(chip);
 }
 
 function renderChat() {
@@ -812,7 +850,9 @@ async function streamReply({ intent, toolResult, skipIds = [], image } = {}) {
       },
     });
     const parsed = stripTags(raw);
-    if (window.KandifuFitness) window.KandifuFitness.logMarkers(raw);
+    // 健身：回复里有运动标记就记到后端。真的记上了（后端收下了），这条回复的时间行里才出「已记进健身记录 · 查看」小标签。
+    // 不等它，免得健身那边慢了拖住聊天；出错就当没记上。
+    if (window.KandifuFitness) markWorkoutLogged(replyId, window.KandifuFitness.logMarkers(raw));
     const message = state.messages.find((item) => item.id === replyId);
     message.pending = false;
     message.sources = citations;
