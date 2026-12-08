@@ -63,7 +63,7 @@ export function withImage(messages, image) {
   const out = messages.slice();
   const last = out[out.length - 1];
   if (last.role !== "user") return messages;
-  const text = last.content === IMAGE_MARK ? "（他发来一张图片，没有再写别的话。）" : last.content;
+  const text = imageOnlyText(last.content);
   out[out.length - 1] = {
     role: "user",
     content: [
@@ -72,6 +72,17 @@ export function withImage(messages, image) {
     ],
   };
   return out;
+}
+
+// Gemini 用：把 data URL 拆成 { mimeType, data }。已经过 checkImage，格式一定对。
+export function splitDataUrl(dataUrl) {
+  const match = /^data:([^;]+);base64,(.+)$/.exec(String(dataUrl || ""));
+  return match ? { mimeType: match[1], data: match[2] } : null;
+}
+
+// 只发了图、没写字时，给模型的那句话（Grok 和 Gemini 用同一句）。
+export function imageOnlyText(content) {
+  return content === IMAGE_MARK ? "（他发来一张图片，没有再写别的话。）" : content;
 }
 
 // 演示回复：认出有图，用角色的口吻接一句。

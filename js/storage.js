@@ -12,6 +12,8 @@ const StudyStore = (() => {
         // 空字符串的意思是：用 js/config.js 里的地址。
         workerUrl: "",
         mockMode: false,
+        // 聊天用哪个模型：grok（默认）或 gemini。
+        provider: "grok",
       },
       memories: [],
       plans: [],
@@ -37,6 +39,7 @@ const StudyStore = (() => {
       settings: {
         workerUrl: typeof settings.workerUrl === "string" ? settings.workerUrl : "",
         mockMode: Boolean(settings.mockMode),
+        provider: settings.provider === "gemini" ? "gemini" : "grok",
       },
       memories: asArray(data.memories),
       plans: asArray(data.plans),

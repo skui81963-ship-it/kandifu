@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "test": "node test.mjs && node test-schedule.mjs && node test-tts.mjs && node test-fitness.mjs && node test-agentjobs.mjs && node test-agentfiles.mjs && node test-image.mjs",
+    "test": "node test.mjs && node test-schedule.mjs && node test-tts.mjs && node test-fitness.mjs && node test-agentjobs.mjs && node test-agentfiles.mjs && node test-image.mjs && node test-gemini.mjs",
     "test:local": "node test-v2-local.mjs"
   },
   "devDependencies": {

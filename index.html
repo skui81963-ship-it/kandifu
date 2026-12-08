@@ -251,6 +251,14 @@
                 访问口令（后端设了口令才需要）
                 <input id="access-code" type="password" autocomplete="off" autocapitalize="off" placeholder="只存在这台浏览器里，不会进备份" />
               </label>
+              <fieldset class="provider-pick">
+                <legend>聊天用哪个模型</legend>
+                <div class="provider-opts">
+                  <label class="provider-opt"><input type="radio" name="provider" value="grok" /><span>Grok</span></label>
+                  <label class="provider-opt"><input type="radio" name="provider" value="gemini" /><span>Gemini</span></label>
+                </div>
+                <p id="provider-note" class="hint"></p>
+              </fieldset>
               <label class="checkline">
                 <input id="mock-mode" type="checkbox" />
                 <span>演示模式：不调用真正的 AI，用来看界面</span>
