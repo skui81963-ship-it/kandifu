@@ -51,7 +51,9 @@ function safeUrl(value) {
   return "";
 }
 
-function sourceLabel(url) {
+function sourceLabel(url, labels) {
+  // Gemini 的来源是 Google 的跳转链接，域名都一样；它会另外给每条来源一个网站名，有就用它。
+  if (labels && labels[url]) return labels[url];
   try {
     return new URL(url).hostname.replace(/^www\./, "");
   } catch {
@@ -392,6 +394,14 @@ function messageNode(message) {
   const time = document.createElement("div");
   time.className = "time";
   time.textContent = clock(message.createdAt);
+  // 哪个模型回答的：小字放在时间后面，不抢眼。
+  if (message.role !== "user" && message.via) {
+    const via = document.createElement("span");
+    via.className = "via";
+    via.textContent = " · " + message.via;
+    via.title = message.viaModel || "";
+    time.appendChild(via);
+  }
   col.appendChild(time);
   if (message.sources && message.sources.length) {
     const list = document.createElement("div");
@@ -404,7 +414,7 @@ function messageNode(message) {
       link.href = src;
       link.target = "_blank";
       link.rel = "noopener noreferrer";
-      link.textContent = sourceLabel(src);
+      link.textContent = sourceLabel(src, message.sourceLabels);
       list.appendChild(link);
     }
     col.appendChild(list);
@@ -564,12 +574,15 @@ async function streamReply({ intent, toolResult, skipIds = [], image } = {}) {
 
   let raw = "";
   let citations = [];
+  const citationLabels = {};
+  let answeredBy = null;
   let confirm = null;
   try {
     await StudyApi.chat({
       url: workerBase(),
       accessCode: accessCode(),
       mock: state.settings.mockMode,
+      provider: state.settings.provider,
       messages: history,
       context: buildContext(intent),
       card: StudyCard.forRequest(currentCard()),
@@ -593,6 +606,15 @@ async function streamReply({ intent, toolResult, skipIds = [], image } = {}) {
           confirm = event;
         } else if (event.type === "done") {
           citations = (event.citations || []).map(safeUrl).filter(Boolean);
+          // 来源的网站名（Gemini 才有）：和 citations 一一对应，按网址存起来。
+          (event.citations || []).forEach((item, index) => {
+            const url = safeUrl(item);
+            const label = Array.isArray(event.citationLabels) ? String(event.citationLabels[index] || "").slice(0, 80) : "";
+            if (url && label) citationLabels[url] = label;
+          });
+          if (event.provider === "gemini" || event.provider === "grok") {
+            answeredBy = { via: event.provider === "gemini" ? "Gemini" : "Grok", model: String(event.model || "") };
+          }
         } else if (event.type === "error") {
           throw new Error(event.error || "回复中断了。");
         }
@@ -603,6 +625,11 @@ async function streamReply({ intent, toolResult, skipIds = [], image } = {}) {
     const message = state.messages.find((item) => item.id === replyId);
     message.pending = false;
     message.sources = citations;
+    if (answeredBy) {
+      message.via = answeredBy.via;
+      message.viaModel = answeredBy.model;
+    }
+    if (Object.keys(citationLabels).length) message.sourceLabels = citationLabels;
     if (confirm) {
       // 她想让小助手动手：留下她那句话（如果有），再放一张确认卡片，等你点。
       message.content = parsed.text;
@@ -1166,14 +1193,39 @@ function readCardForm(avatar) {
   };
 }
 
+function readProvider() {
+  const picked = document.querySelector('input[name="provider"]:checked');
+  return picked && picked.value === "gemini" ? "gemini" : "grok";
+}
+
 function fillSettings() {
   const configUrl = (window.STUDY_CONFIG && window.STUDY_CONFIG.workerUrl) || "";
   document.getElementById("config-url").textContent = configUrl || "（还没写）";
   document.getElementById("worker-url").value = state.settings.workerUrl || "";
   document.getElementById("access-code").value = accessCode();
   document.getElementById("mock-mode").checked = Boolean(state.settings.mockMode);
+  fillProvider();
   fillCardForm();
   renderCloudPanel();
+}
+
+// 设置里「聊天用哪个模型」：选中的那个打勾，下面的小字说明后端有没有对应的钥匙。
+let lastHealth = null;
+function fillProvider() {
+  const current = state.settings.provider === "gemini" ? "gemini" : "grok";
+  document.querySelectorAll('input[name="provider"]').forEach((radio) => {
+    radio.checked = radio.value === current;
+  });
+  const note = document.getElementById("provider-note");
+  if (!note) return;
+  const providers = lastHealth && lastHealth.providers;
+  if (current === "gemini" && providers && !providers.gemini) {
+    note.textContent = "后端还没放 Gemini 的钥匙，现在选 Gemini 会提示用不了。先选回 Grok，或者等钥匙放好。";
+  } else if (current === "gemini") {
+    note.textContent = "现在用 Gemini 聊天。人设、记忆、看图和叫小助手做事都和 Grok 一样。";
+  } else {
+    note.textContent = "现在用 Grok 聊天。想试试 Gemini，点右边的。";
+  }
 }
 
 async function refreshStatus() {
@@ -1188,10 +1240,19 @@ async function refreshStatus() {
   }
   try {
     const health = await StudyApi.health(base);
+    lastHealth = health;
     const model = document.getElementById("model-line");
-    model.textContent = health.model ? "后端模型：" + health.model : "";
+    const names = health.models || {};
+    model.textContent = names.grok || health.model
+      ? "后端模型：Grok " + (names.grok || health.model) + (names.gemini ? "；Gemini " + names.gemini + (health.providers && !health.providers.gemini ? "（还没放钥匙）" : "") : "")
+      : "";
+    fillProvider();
+    // 选中的那个模型有没有钥匙：没有就别说「已连上」。老后端没有 providers 字段，照旧看 mock。
+    const picked = state.settings.provider === "gemini" ? "gemini" : "grok";
+    const usable = health.providers ? Boolean(health.providers[picked]) : !health.mock;
     if (health.locked && !accessCode()) setStatus("要口令");
-    else setStatus(health.mock ? "演示模式" : "已连上");
+    else if (usable) setStatus("已连上");
+    else setStatus(picked === "gemini" ? "Gemini 没钥匙" : "演示模式");
   } catch {
     setStatus("没连上");
   }
@@ -1588,9 +1649,21 @@ function bind() {
     state.settings.workerUrl = document.getElementById("worker-url").value.trim();
     saveAccessCode(document.getElementById("access-code").value.trim());
     state.settings.mockMode = document.getElementById("mock-mode").checked;
+    state.settings.provider = readProvider();
     persist();
     toast("设置已保存");
     refreshStatus();
+  });
+
+  // 换模型不用再点「保存设置」：点一下就生效，下一句话就用新的。
+  document.querySelectorAll('input[name="provider"]').forEach((radio) => {
+    radio.addEventListener("change", () => {
+      state.settings.provider = readProvider();
+      persist();
+      fillProvider();
+      refreshStatus();
+      toast(state.settings.provider === "gemini" ? "已换成 Gemini" : "已换成 Grok");
+    });
   });
 
   document.getElementById("reset-url").addEventListener("click", () => {

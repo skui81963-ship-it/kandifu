@@ -33,7 +33,7 @@ const StudyApi = (() => {
     }
   }
 
-  async function chat({ url, accessCode, mock, messages, context, card, cloud, toolResult, onEvent }) {
+  async function chat({ url, accessCode, mock, provider, messages, context, card, cloud, toolResult, onEvent }) {
     if (!url) {
       throw new Error("还没有后端地址。打开「设置」，在「后端地址」里填上。");
     }
@@ -48,6 +48,7 @@ const StudyApi = (() => {
         context,
         card: card || null,
         mock: Boolean(mock),
+        provider: provider === "gemini" ? "gemini" : "grok",
         cloud: cloud !== false,
         ...(toolResult ? { toolResult } : {}),
       }),

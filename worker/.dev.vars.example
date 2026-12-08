@@ -5,6 +5,10 @@
 # XAI_API_KEY=在这里粘贴你的钥匙
 # ACCESS_CODE=想要一道口令才能聊天时再写（本地一般不需要，上线一定要设）
 #
+# Gemini（设置里选 Gemini 才用）。钥匙从 https://aistudio.google.com/apikey 拿，不要提交。
+# GEMINI_API_KEY=
+# GEMINI_MODEL=gemini-4-neon   （可选，默认 gemini-4-hydrogen）
+#
 # 语音（/api/tts）。音色 id 和钥匙一样，不要提交。
 # 总开关在 wrangler.toml 的 TTS_ENABLED（false 为暂停）。本地要试语音时设 TTS_ENABLED=true。
 # FISH_API_KEY=
