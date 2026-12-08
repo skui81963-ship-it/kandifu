@@ -10,6 +10,17 @@ import { pushReady } from "./push.js";
 import { runTick } from "./proactive.js";
 import { handleAgentJobs, cleanupAgentJobs } from "./agentjobs.js";
 import { handleAgentFiles, cleanupAgentFiles } from "./agentfiles.js";
+import {
+  buildGeminiBody,
+  classifyGeminiError,
+  geminiEndMessage,
+  geminiModel,
+  geminiReady,
+  geminiUrl,
+  handleGeminiFrame,
+  newGeminiFlow,
+  normalizeProvider,
+} from "./gemini.js";
 import { IMAGE_MARK, MAX_IMAGE_BODY, TOO_BIG_IMAGE, buildMockImageReply, pickLatestImage, withImage } from "../image.js";
 
 // 允许哪些网页来调用后端：由 wrangler.toml 里的 ALLOWED_ORIGINS 决定（逗号隔开）。
@@ -426,7 +437,7 @@ function rememberCall(item, flow) {
   flow.call = { call_id: String(item.call_id), arguments: String(item.arguments || "") };
 }
 
-async function relayUpstream(upstream, send) {
+async function relayUpstream(upstream, send, model) {
   const reader = upstream.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -464,7 +475,7 @@ async function relayUpstream(upstream, send) {
       });
     }
   }
-  send({ type: "done", citations });
+  send({ type: "done", citations, provider: "grok", model });
 }
 
 // 先连上 xAI，确认没有报错，再开始往浏览器里推字。
@@ -513,7 +524,102 @@ async function openLive(messages, context, env, origin, toolResult, image) {
     const detail = safeDetail(await upstream.text(), env.XAI_API_KEY);
     return json({ error: "暂时联系不上 xAI。", detail }, 502, origin);
   }
-  return sseResponse(origin, (send) => relayUpstream(upstream, send));
+  return sseResponse(origin, (send) => relayUpstream(upstream, send, body.model));
+}
+
+// ---- Gemini：和上面 Grok 那条路并排，人设、记忆、看图、派活都一样，只是换了模型 ----
+async function relayGemini(upstream, send, env) {
+  const reader = upstream.body.getReader();
+  const decoder = new TextDecoder();
+  const flow = newGeminiFlow(env);
+  let buffer = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true }).replace(/\r/g, "");
+    const frames = buffer.split("\n\n");
+    buffer = frames.pop() || "";
+    for (const frame of frames) handleGeminiFrame(frame, send, flow);
+  }
+  if (buffer.trim()) handleGeminiFrame(buffer, send, flow);
+  // 被 Google 的过滤器拦了、或者回复是空的：说清楚，不要让网页显示一句空话。
+  const problem = geminiEndMessage(flow);
+  if (problem) throw new Error(problem);
+  if (flow.call) {
+    const args = parseDelegateArgs(flow.call.arguments);
+    if (args.task) {
+      send({
+        type: "agent_confirm",
+        call_id: flow.call.call_id,
+        task: args.task,
+        subdir: args.subdir,
+        pending: {
+          call_id: flow.call.call_id,
+          name: "delegate_to_agent",
+          arguments: JSON.stringify(args),
+          preamble: flow.text.trim().slice(0, 2000),
+        },
+      });
+    }
+  }
+  send({
+    type: "done",
+    citations: flow.citations,
+    citationLabels: flow.labels,
+    provider: "gemini",
+    model: flow.modelVersion || geminiModel(env),
+  });
+}
+
+async function openGemini(request, messages, context, env, origin, toolResult, image) {
+  if (!geminiReady(env)) {
+    // 选了 Gemini 却没有钥匙：明说，不悄悄改成演示回复。
+    return json(
+      {
+        error: "后端还没有放 Gemini 的钥匙，所以现在用不了 Gemini。先在设置里切回 Grok；要用 Gemini，需要把钥匙放进 Cloudflare 的保密设置（GEMINI_API_KEY）。",
+        code: "gemini_no_key",
+      },
+      503,
+      origin,
+    );
+  }
+  const system = buildSystemPrompt(context);
+  // 最多试 3 次，每次只改一个地方：
+  // 1) 免费档没有 Google 联网搜索 → 去掉搜索重试；2) 模型不认 OFF/JAILBREAK → 换成老式 BLOCK_NONE 重试。
+  const state = { search: env.GEMINI_SEARCH !== "off", safety: "off" };
+  let last = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const body = buildGeminiBody({ system, messages, image, toolResult, env, delegateTool: DELEGATE_TOOL, ...state });
+    let upstream;
+    try {
+      upstream = await fetch(geminiUrl(env), {
+        method: "POST",
+        // 钥匙放在请求头里，不放进网址。
+        headers: { "x-goog-api-key": env.GEMINI_API_KEY, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    } catch {
+      return json({ error: "联系 Gemini 失败了。等一下再试。" }, 502, origin);
+    }
+    if (upstream.ok) return sseResponse(origin, (send) => relayGemini(upstream, send, env));
+    const text = await upstream.text();
+    const classified = classifyGeminiError(upstream.status, text, env);
+    last = { classified, text };
+    if (classified.kind === "safety_setting" && state.safety === "off") {
+      state.safety = "none";
+      continue;
+    }
+    if (state.search && (classified.kind === "search" || classified.kind === "other")) {
+      state.search = false;
+      continue;
+    }
+    break;
+  }
+  // 给出中文说明。detail 只放 Google 的原话（已去掉钥匙），region 时再带上这次走的机房，方便判断。
+  const colo = request && request.cf && request.cf.colo;
+  let detail = safeDetail(last.text, env.GEMINI_API_KEY);
+  if (last.classified.kind === "region" && colo) detail = `这次请求经过的 Cloudflare 机房：${colo}。${detail}`;
+  return json({ error: last.classified.message, code: "gemini_" + last.classified.kind, detail }, 502, origin);
 }
 
 async function handleChat(request, env, origin, ctx) {
@@ -549,10 +655,13 @@ async function handleChat(request, env, origin, ctx) {
   if (payload.toolResult !== undefined && !toolResult) {
     return json({ error: "小助手的结果格式不对。" }, 400, origin);
   }
-  const useMock = payload.mock === true || !env.XAI_API_KEY;
+  const provider = normalizeProvider(payload.provider);
+  // 演示模式：请求里明说 mock，或者选了 Grok 却没有 Grok 的钥匙。选了 Gemini 但没钥匙不会悄悄变演示，见 openGemini。
+  const useMock = payload.mock === true || (provider === "grok" && !env.XAI_API_KEY);
   if (useMock) {
     return sseResponse(origin, (send) => streamMock({ messages, context, card: context.card, toolResult, hasImage: Boolean(image) }, env, send));
   }
+  if (provider === "gemini") return openGemini(request, messages, context, env, origin, toolResult, image);
   return openLive(messages, context, env, origin, toolResult, image);
 }
 
@@ -577,6 +686,9 @@ export default {
           name: "study-buddy",
           mock: !env.XAI_API_KEY,
           model: env.XAI_MODEL || "grok-4.7",
+          // 哪些聊天模型可用：只说「有没有钥匙」，不说钥匙是什么。网页据此提示 Gemini 能不能选。
+          providers: { grok: Boolean(env.XAI_API_KEY), gemini: geminiReady(env) },
+          models: { grok: env.XAI_MODEL || "grok-4.7", gemini: geminiModel(env) },
           // 告诉网页：这个后端要不要口令。只说「要不要」，不说口令是什么。
           locked: Boolean(env.ACCESS_CODE),
           // 语音钥匙和音色配好了没有。只说「有没有」，不说是什么。
