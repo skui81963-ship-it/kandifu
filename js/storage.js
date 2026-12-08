@@ -14,6 +14,10 @@ const StudyStore = (() => {
         mockMode: false,
         // 聊天用哪个模型：grok（默认）或 gemini。
         provider: "grok",
+        // 手机聊天卡片的不透明度：0.2（很透）到 1（不透），默认 0.6。
+        cardAlpha: 0.6,
+        // 手机底栏样式：solid（不透明，默认）或 glass（毛玻璃）。
+        navStyle: "solid",
       },
       memories: [],
       plans: [],
@@ -28,6 +32,13 @@ const StudyStore = (() => {
     return Array.isArray(value) ? value : [];
   }
 
+  // 老数据没有这一项，或者被改坏了：回到 0.6；超出范围的夹到 0.2–1。
+  function normalizeAlpha(value) {
+    const n = Number(value);
+    if (value === undefined || value === null || value === "" || !Number.isFinite(n)) return 0.6;
+    return Math.min(1, Math.max(0.2, Math.round(n * 100) / 100));
+  }
+
   // 读备份或读抽屉时都走这里，免得缺字段把页面弄崩。
   function normalize(data) {
     if (!data || typeof data !== "object" || data.version !== 1) {
@@ -40,6 +51,8 @@ const StudyStore = (() => {
         workerUrl: typeof settings.workerUrl === "string" ? settings.workerUrl : "",
         mockMode: Boolean(settings.mockMode),
         provider: settings.provider === "gemini" ? "gemini" : "grok",
+        cardAlpha: normalizeAlpha(settings.cardAlpha),
+        navStyle: settings.navStyle === "glass" ? "glass" : "solid",
       },
       memories: asArray(data.memories),
       plans: asArray(data.plans),
