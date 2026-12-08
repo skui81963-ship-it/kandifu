@@ -2,7 +2,8 @@
 // 她说的话由 Grok 现写；写不出来就用保底的一句。
 
 import { buildSystemPrompt } from "../persona.js";
-import { decide, describeLocal, nextRepeat, HOUR } from "./schedule.js";
+import { decide, describeLocal, nextRepeat, HOUR, inQuiet, localParts, normalizePrefs } from "./schedule.js";
+import { focusActive, focusDecision, claimCheer, setFocus } from "./focus.js";
 import {
   getPersona,
   getPrefs,
@@ -19,6 +20,8 @@ const FALLBACK = {
   morning: "早呀，醒了没？",
   night: "该睡啦，晚安。",
   ping: "在忙吗？想你了。",
+  // 学习专注时的加油：模型写不出来时不发保底句（不替她编台词），见 runTick。
+  focus: "",
 };
 
 function instructionFor(kind, info) {
@@ -32,6 +35,9 @@ function instructionFor(kind, info) {
   }
   if (kind === "night") {
     return `【这一条不是在回复他】现在是他那边的晚上（${info.local}），该睡觉了。主动跟他道晚安，催他早点睡，温柔一点。${common}`;
+  }
+  if (kind === "focus") {
+    return `【这一条不是在回复他】他正在学习专注模式里，已经专注了 ${info.minutes} 分钟（现在是 ${info.local}）。用你平时的口气给他加一句油。不要问问题，不要让他回复，不要打断他太久，不要提学习计划。${common}`;
   }
   return `【这一条不是在回复他】他已经有 ${info.idle} 分钟没跟你说话了（现在是 ${info.local}）。你主动找他说一句：可以接着刚才的话题、问问他在干嘛、撒个娇或分享你此刻的念头。不要查岗，不要抱怨他不回，不要问他安不安全。${common}`;
 }
@@ -62,8 +68,8 @@ export function cleanReply(text) {
 // 让 Grok 用她的口吻写一条。没有钥匙（本地测试）时返回演示文字。
 export async function writeMessage(env, kind, persona, prefs, now, info = {}) {
   const local = describeLocal(now, prefs.tz);
-  const fallback = kind === "reminder" ? `⏰ ${info.text}` : FALLBACK[kind];
-  if (!env.XAI_API_KEY) return `[演示] ${fallback}`;
+  const fallback = kind === "reminder" ? `⏰ ${info.text}` : FALLBACK[kind] || "";
+  if (!env.XAI_API_KEY) return `[演示] ${fallback || (kind === "focus" ? "（这里是学习专注时她的加油，真模型会按角色卡来写）" : "")}`;
   const system = buildSystemPrompt({
     card: persona && persona.card,
     memories: persona && persona.memories,
@@ -145,12 +151,34 @@ export async function runTick(env, now, { log } = {}) {
     }
   }
 
-  // 2. 早安 / 晚安 / 1 小时没理她。
+  // 2. 学习专注：偶尔加个油；专注期间不发「1 小时没理她」。
   await ensure();
   const s = await getState(env);
+  let focusing = focusActive(s);
+  if (focusing) {
+    const fp = normalizePrefs(prefs);
+    const quiet = inQuiet(localParts(now, fp.tz).minutes, fp.quiet_start, fp.quiet_end);
+    const what = focusDecision(s, now, quiet);
+    if (what === "stale") {
+      await setFocus(env, false, now);
+      focusing = false;
+      report.focus = { stale: true };
+    } else if (what === "cheer" && persona && (await claimCheer(env, s, now))) {
+      const minutes = Math.round((now - s.focus_started_at) / 60000);
+      const text = await writeMessage(env, "focus", persona, prefs, now, { minutes });
+      // 写不出来就不发，不用保底句替她说话。
+      if (text) {
+        const sent = await deliver(env, "focus", text, now, persona);
+        report.focus = { cheer: true, text, pushes: sent.pushes };
+      } else report.focus = { cheer: false };
+    }
+  }
+
+  // 3. 早安 / 晚安 / 1 小时没理她。
   const recent = (persona && persona.recent) || [];
   const lastUser = [...recent].reverse().find((m) => m.role === "user");
-  const action = decide(s, prefs, now, { hasPersona: Boolean(persona), lastUserText: lastUser && lastUser.content });
+  let action = decide(s, prefs, now, { hasPersona: Boolean(persona), lastUserText: lastUser && lastUser.content });
+  if (focusing && action && action.kind === "ping") action = null; // 他在专注，不去打扰
   if (action) {
     let claimed = false;
     if (action.kind === "morning") {
@@ -193,7 +221,7 @@ export async function runTick(env, now, { log } = {}) {
     }
   }
 
-  // 3. 每天清一次旧收件箱和旧提醒（UTC 20:00，也就是北京时间凌晨 4 点那一分钟）。
+  // 4. 每天清一次旧收件箱和旧提醒（UTC 20:00，也就是北京时间凌晨 4 点那一分钟）。
   if (new Date(now).getUTCHours() === 20 && new Date(now).getUTCMinutes() === 0) {
     await cleanupOutbox(env, now);
   }

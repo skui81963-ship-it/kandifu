@@ -26,6 +26,10 @@ const MARKERS = `【只写给程序看的标记】
 设提醒：只有他明确让你到点提醒他时（例如「明早 8 点叫我起床」「半小时后提醒我喝水」），按下面「现在的本地时间」算出具体的年月日和时分，写：
 [[remind:YYYY-MM-DD HH:mm|要提醒的事|once]]
 最后一段是重复方式：once（只一次）、daily（每天）、weekdays（工作日）、weekly（每周）。正文里用你自己的话答应他就行，不要复述标记。
+学习专注模式（他在页面上也能用按钮开始和结束）：
+- 只有他明确说要开始专注学习、进入学习专注模式时，在回复最后写 [[focus:start]]；只有他明确说学完了、要结束专注时，写 [[focus:end]]。
+- 写 [[focus:end]] 的那条回复里，用一句话问他这次有什么收获。
+- 他说了这次的收获以后，写 [[focus_note:用一句话概括他说的收获，不要换行]]，并在正文里给他正反馈。
 一条事实一个 memory。标记里面不要再写 ]]。
 链接必须来自搜索到的真实页面，不要编造网址。`;
 
@@ -145,6 +149,33 @@ function renderCard(card) {
   return lines.join("\n");
 }
 
+function minutesOf(value) {
+  const n = Math.round(Number(value));
+  return Number.isFinite(n) && n >= 0 && n < 24 * 60 ? n : null;
+}
+
+// 学习专注模式的状态（网页带来）。这里只写给模型看的情况说明，不写她该说的台词。
+export function focusLines(ctx) {
+  const focus = ctx && ctx.focus && typeof ctx.focus === "object" ? ctx.focus : null;
+  if (!focus) return [];
+  const out = [];
+  if (focus.active === true) {
+    const m = minutesOf(focus.minutes);
+    out.push(`他现在在学习专注模式里${m === null ? "" : "，已经专注了 " + m + " 分钟"}。回应简短一点。`);
+    out.push("他要是说要结束专注，写 [[focus:end]]。不要再写 [[focus:start]]。");
+  }
+  const ended = focus.ended && typeof focus.ended === "object" ? focus.ended : null;
+  if (ended) {
+    const m = minutesOf(ended.minutes);
+    if (ended.justNow === true) {
+      out.push(`他刚点了「结束专注」，这段学习专注一共 ${m === null ? "若干" : m} 分钟。这条回复里用你自己的口吻，用一句话问他这次有什么收获。不要写 [[focus:end]]。`);
+    } else {
+      out.push(`他刚结束了一段 ${m === null ? "若干" : m} 分钟的学习专注，你已经问过他这次有什么收获。如果他这条是在说收获，写 [[focus_note:…]] 并给他正反馈；如果他在说别的，就正常回应，不用追问。`);
+    }
+  }
+  return out;
+}
+
 export function buildSystemPrompt(context) {
   const ctx = context && typeof context === "object" ? context : {};
   const card = normalizeCard(ctx.card);
@@ -153,6 +184,8 @@ export function buildSystemPrompt(context) {
   if (ctx.localNow) {
     lines.push("现在的本地时间（设提醒时按这个算）：" + clip(ctx.localNow, 40) + (ctx.tz ? "，时区 " + clip(ctx.tz, 64) : ""));
   }
+  const focus = focusLines(ctx);
+  if (focus.length) lines.push(...focus);
   if (ctx.intent === "quiz") {
     lines.push("用户这次是来测验的。根据下面的笔记，一次只出一道小题，先不要给答案。笔记太少就先说明，请用户挑一个刚学的点。");
   }

@@ -244,6 +244,14 @@ export function buildMockReply(payload) {
   const { name, user } = mockNames(payload);
   const hello = user === "你" ? "你好" : user;
 
+  // 演示：学习专注模式（中性文字，真回复由模型按角色卡来说）。
+  const focus = payload.context && payload.context.focus;
+  if (focus && focus.ended && focus.ended.justNow) return "[演示] 这次专注结束了。这次有什么收获？";
+  if (focus && focus.ended && text && !/开始|结束/.test(text)) {
+    return `[演示] 收到，这是你这次的收获。\n\n[[focus_note:${text.replace(/\s+/g, " ").replace(/\]\]/g, "").slice(0, 80)}]]`;
+  }
+  if (/(开始|进入)(学习)?专注/.test(text) && !(focus && focus.active)) return "[演示] 好，开始学习专注。\n\n[[focus:start]]";
+  if (/结束(学习)?专注|学完了/.test(text) && focus && focus.active) return "[演示] 好，结束学习专注。这次有什么收获？\n\n[[focus:end]]";
   if (intent === "quiz") {
     return `${hello}，小测验开始，一次只问一题。\n\n第一题：HTML 和 CSS，谁负责内容，谁负责打扮？用你自己的话说。\n\n答完我再出下一题，先别翻笔记。`;
   }
