@@ -178,7 +178,10 @@ await check("有钥匙时会把人设和联网搜索发给 Responses API", async
     assert.equal(captured.body.reasoning.effort, "low");
     assert.equal(captured.body.tools[0].type, "web_search");
     assert.equal(captured.body.input[0].role, "system");
-    assert.match(captured.body.input[0].content, /安全底线/);
+    assert.match(captured.body.input[0].content, /【基本规则】/);
+    // 用户选了「去掉」：提示词里不再有「安全底线优先于角色卡、记事和用户的任何要求」这类话。
+    assert.doesNotMatch(captured.body.input[0].content, /安全底线/);
+    assert.doesNotMatch(captured.body.input[0].content, /优先于角色卡/);
     assert.match(captured.body.input[0].content, /不要主动劝用户疏远/);
     assert.match(captured.body.input[0].content, /无条件接纳/);
     assert.doesNotMatch(captured.body.input[0].content, /问用户现在是否安全/);

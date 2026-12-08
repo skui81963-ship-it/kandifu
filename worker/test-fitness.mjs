@@ -342,7 +342,8 @@ await check("聊天提示：聊到运动才带数据；不聊就没有；客户�
   // 进到系统提示里
   const prompt = buildSystemPrompt({ fitnessBlock: block });
   assert.ok(prompt.includes("步数8532"));
-  assert.ok(prompt.indexOf("步数8532") < prompt.indexOf("再次提醒"));
+  // 结尾那句「再次提醒：安全底线优先…」已按用户的决定去掉
+  assert.ok(!prompt.includes("再次提醒"));
   assert.ok(!buildSystemPrompt({}).includes("他的运动数据"));
 });
 

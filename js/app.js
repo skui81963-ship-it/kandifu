@@ -14,7 +14,7 @@ for (const message of state.messages) {
 let sending = false;
 let editing = null;
 let pendingAvatar = null;
-let studyTab = "plan";
+let studyTab = "focus";
 let currentPage = "chat";
 let currentRecords = "memory";
 let toastTimer = 0;
@@ -92,12 +92,18 @@ function stripTags(raw) {
   const memories = [];
   const notes = [];
   const reminders = [];
+  const focus = [];
   // 运动标记 [[workout:…]] 由 js/fitness.js 处理，这里只负责把它从气泡里藏起来。
   const text = String(window.KandifuFitness ? window.KandifuFitness.strip(raw) : raw || "")
-    .replace(/\[\[(memory|note|remind):([\s\S]*?)\]\]/g, (_, kind, body) => {
+    .replace(/\[\[(memory|note|remind|focus|focus_note):([\s\S]*?)\]\]/g, (_, kind, body) => {
       const value = body.trim();
       if (!value) return "";
-      if (kind === "remind") {
+      if (kind === "focus") {
+        // 学习专注模式：[[focus:start]] / [[focus:end]]（js/focus.js 处理）
+        if (value === "start" || value === "end") focus.push({ kind: value });
+      } else if (kind === "focus_note") {
+        focus.push({ kind: "note", text: value.replace(/\s+/g, " ").slice(0, 300) });
+      } else if (kind === "remind") {
         // [[remind:2026-12-04 08:00|起床|once]]
         const parts = value.split("|").map((part) => part.trim());
         if (parts.length >= 2 && parts[0] && parts[1]) {
@@ -115,7 +121,7 @@ function stripTags(raw) {
     })
     .replace(/\n{3,}/g, "\n\n")
     .trim();
-  return { text, memories, notes, reminders };
+  return { text, memories, notes, reminders, focus };
 }
 
 // 字还在往外冒时，末尾可能是半个 [[memory: 。先藏起来，避免标签闪一下。
@@ -177,23 +183,6 @@ function isDesktop() {
   return desktopQuery.matches;
 }
 
-// ---------- 手机：计划表抽屉 ----------
-function setSheet(open, options) {
-  const app = document.querySelector(".app");
-  const button = document.getElementById("plan-mobile");
-  const widget = document.getElementById("plan-widget");
-  const next = open && !isDesktop();
-  const was = app.classList.contains("sheet-open");
-  app.classList.toggle("sheet-open", next);
-  button.setAttribute("aria-expanded", String(next));
-  if (next && !was) {
-    void widget.offsetWidth;
-    widget.focus({ preventScroll: true });
-  } else if (!next && was && !(options && options.restoreFocus === false)) {
-    button.focus({ preventScroll: true });
-  }
-}
-
 // ---------- 手机：软键盘 ----------
 // 只在键盘盖在页面上（innerHeight - visualViewport.height > 80）时写 --kb。
 // iOS 若用 resizes-content，视口已经变矮，差接近 0，这时 --kb 必须保持 0，避免和变矮的视口叠两次。
@@ -225,8 +214,198 @@ function updateKeyboard() {
   if (open !== was && currentPage === "chat") requestAnimationFrame(() => scrollMessages(true));
 }
 
+// ---------- 手机：整屏高度 ----------
+// 「添加到主屏幕」打开时，iPhone 的 100dvh 可能比屏幕矮一个状态栏的高度，
+// 底下就会露出一条白边。这里在 iOS 主屏幕 App 里直接按屏幕高度算，写进 --app-h。
+// 只在 iOS 主屏幕 App（navigator.standalone）+ 竖屏 + 和屏幕只差一个状态栏时才加高；
+// 键盘把窗口压矮时（差很多）不加，仍然用 innerHeight。
+function fitAppHeight() {
+  const app = document.querySelector(".app");
+  if (isDesktop()) {
+    app.style.removeProperty("--app-h");
+    return;
+  }
+  let h = window.innerHeight;
+  const portrait = window.innerHeight >= window.innerWidth;
+  const screenH = Math.max(window.screen.width, window.screen.height);
+  if (window.navigator.standalone === true && portrait && screenH - h > 0 && screenH - h <= 80) h = screenH;
+  app.style.setProperty("--app-h", h + "px");
+  refreshDock();
+}
+
+// 调试开关：地址后面加 ?diag=1，左上角显示几个高度数字，截图发给设计师。
+function showDiag() {
+  if (!/[?&]diag=1/.test(location.search)) return;
+  const box = document.createElement("pre");
+  box.style.cssText = "position:fixed;left:6px;top:calc(env(safe-area-inset-top) + 6px);z-index:9999;margin:0;padding:6px 8px;border-radius:8px;background:rgba(0,0,0,.72);color:#9f9;font:11px/1.35 monospace;pointer-events:none";
+  document.body.appendChild(box);
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:fixed;left:0;top:0;width:0;visibility:hidden";
+  document.body.appendChild(probe);
+  const tick = () => {
+    const vv = window.visualViewport;
+    const app = document.querySelector(".app").getBoundingClientRect();
+    const out = [];
+    for (const unit of ["vh", "dvh", "svh", "lvh"]) {
+      probe.style.height = "100" + unit;
+      out.push(unit + "=" + Math.round(probe.getBoundingClientRect().height));
+    }
+    box.textContent =
+      "innerH " + window.innerHeight + "  outerH " + window.outerHeight + "\n" +
+      "screenH " + window.screen.height + "  vv.h " + (vv ? Math.round(vv.height) : "-") + "\n" +
+      out.join(" ") + "\n" +
+      "app bottom " + Math.round(app.bottom) + "  standalone " + window.navigator.standalone + "\n" +
+      "--app-h " + (document.querySelector(".app").style.getPropertyValue("--app-h") || "-");
+  };
+  tick();
+  window.addEventListener("resize", tick);
+  setInterval(tick, 1000);
+}
+
+// ---------- 手机：对话卡片可以藏起来 ----------
+// 往下拖（或点一下）把手：卡片、输入区、底栏一起滑出屏幕，只看立绘，屏幕底部只剩把手。
+// 往上拖（或点一下）把手：回来。每次打开页面都是展开的，不记住。
+const dock = { hidden: false, y: 0, drag: null, suppressClick: false };
+const DOCK_MS = 280;
+
+function dockMax() {
+  // 藏起来时卡片要往下滑多远：让把手的 44px 点按区正好停在安全区上面（至少留 8px）。
+  const app = document.querySelector(".app");
+  const main = document.querySelector("main");
+  const nav = document.getElementById("nav");
+  const sab = parseFloat(getComputedStyle(nav).paddingBottom) || 0;
+  const gap = Math.max(sab, 8);
+  return Math.max(0, Math.round(app.getBoundingClientRect().bottom - main.getBoundingClientRect().top - gap - 30));
+}
+
+function setDock(y, animate) {
+  const app = document.querySelector(".app");
+  app.classList.toggle("dock-anim", Boolean(animate));
+  app.style.setProperty("--dock-y", Math.round(y) + "px");
+  dock.y = y;
+}
+
+function setCardHidden(hidden, options) {
+  const app = document.querySelector(".app");
+  const handle = document.getElementById("card-handle");
+  if (isDesktop() || currentPage !== "chat") hidden = false;
+  dock.hidden = hidden;
+  app.classList.toggle("card-hidden", hidden);
+  if (!hidden) app.classList.remove("has-unread");
+  setDock(hidden ? dockMax() : 0, !(options && options.instant));
+  handle.setAttribute("aria-expanded", String(!hidden));
+  handle.setAttribute("aria-label", hidden ? "展开对话框" : "收起对话框");
+  // inert：藏起来以后 Tab 键、读屏、输入法都碰不到里面的东西。
+  for (const id of ["messages", "attach-preview", "composer", "nav"]) {
+    const el = document.getElementById(id);
+    if (el) el.inert = hidden;
+  }
+}
+
+function refreshDock() {
+  if (dock.hidden && !dock.drag) setDock(dockMax(), false);
+}
+
+// 键盘开着时：先让输入框失焦，等键盘收起（kb-open 去掉）再藏，最多等 400ms。
+function hideAfterKeyboard() {
+  const app = document.querySelector(".app");
+  const draft = document.getElementById("draft");
+  if (draft && document.activeElement === draft) draft.blur();
+  const started = Date.now();
+  (function wait() {
+    if (!app.classList.contains("kb-open") || Date.now() - started > 400) setCardHidden(true);
+    else setTimeout(wait, 50);
+  })();
+}
+
+function bindDock() {
+  const app = document.querySelector(".app");
+  const handle = document.getElementById("card-handle");
+  const card = document.getElementById("page-chat");
+
+  handle.addEventListener("pointerdown", (event) => {
+    if (isDesktop() || (event.pointerType === "mouse" && event.button !== 0)) return;
+    const kb = app.classList.contains("kb-open");
+    dock.drag = {
+      id: event.pointerId,
+      startY: event.clientY,
+      startDock: dock.y,
+      max: dock.hidden ? dock.y : dockMax(),
+      samples: [{ t: event.timeStamp, y: event.clientY }],
+      moved: false,
+      kb,
+    };
+    try {
+      handle.setPointerCapture(event.pointerId);
+    } catch {}
+  });
+
+  handle.addEventListener("pointermove", (event) => {
+    const d = dock.drag;
+    if (!d || d.id !== event.pointerId) return;
+    const dy = event.clientY - d.startY;
+    if (!d.moved && Math.abs(dy) < 6) return;
+    if (!d.moved) {
+      d.moved = true;
+      app.classList.add("dock-dragging");
+    }
+    d.samples.push({ t: event.timeStamp, y: event.clientY });
+    if (d.samples.length > 6) d.samples.shift();
+    if (d.kb) return; // 键盘开着时不跟手，松手后再处理
+    setDock(Math.min(d.max, Math.max(0, d.startDock + dy)), false);
+  });
+
+  function finish(event, cancelled) {
+    const d = dock.drag;
+    if (!d || d.id !== event.pointerId) return;
+    dock.drag = null;
+    app.classList.remove("dock-dragging");
+    try {
+      handle.releasePointerCapture(event.pointerId);
+    } catch {}
+    if (!d.moved) {
+      if (cancelled) setCardHidden(dock.hidden);
+      return; // 只是点了一下：交给 click 处理
+    }
+    dock.suppressClick = true;
+    setTimeout(() => (dock.suppressClick = false), 350);
+    // 松手前最后 100ms 的速度（px/ms，向下为正）。≥0.4 算「快甩」，不管拖了多远。
+    d.samples.push({ t: event.timeStamp, y: event.clientY });
+    const recent = d.samples.filter((p) => event.timeStamp - p.t <= 100);
+    const first = recent[0];
+    const last = recent[recent.length - 1];
+    const v = recent.length > 1 && last.t > first.t ? (last.y - first.y) / (last.t - first.t) : 0;
+    const cardH = card.offsetHeight || 1;
+    let hide = dock.hidden;
+    if (!cancelled) {
+      if (!dock.hidden) hide = dock.y > cardH * 0.25 || v > 0.4;
+      else hide = !(d.max - dock.y > cardH * 0.25 || v < -0.4);
+    }
+    if (d.kb) {
+      if (hide) hideAfterKeyboard();
+      return;
+    }
+    setCardHidden(hide);
+  }
+  handle.addEventListener("pointerup", (event) => finish(event, false));
+  handle.addEventListener("pointercancel", (event) => finish(event, true));
+
+  // 点一下 / 键盘回车 / 读屏「双击」都走 click
+  handle.addEventListener("click", () => {
+    if (dock.suppressClick) return;
+    if (dock.hidden) setCardHidden(false);
+    else if (app.classList.contains("kb-open")) hideAfterKeyboard();
+    else setCardHidden(true);
+  });
+
+  // 藏着的时候来了新消息：把手旁边亮一个小点
+  new MutationObserver(() => {
+    if (dock.hidden) app.classList.add("has-unread");
+  }).observe(document.getElementById("messages"), { childList: true });
+}
+
 // 手机：四个页面轮流显示，一次只显示一个。
-// 电脑：聊天一直在；设置、记忆和笔记是浮在上面的玻璃面板；学习计划在右上角。
+// 电脑：聊天一直在；设置、记忆和笔记是浮在上面的玻璃面板。
 function restoreRecordNodes() {
   const memoryPage = document.getElementById("page-memory");
   const notesPanel = document.getElementById("panel-notes");
@@ -234,6 +413,9 @@ function restoreRecordNodes() {
   const memoryList = document.getElementById("memory-list");
   const noteForm = document.getElementById("note-form");
   const noteList = document.getElementById("note-list");
+  const focusPanel = document.getElementById("panel-focus");
+  const focusBody = document.getElementById("focus-body");
+  if (focusBody && focusBody.parentElement !== focusPanel) focusPanel.append(focusBody);
   // 手机的记忆页里，表单和列表放在同一个滚动区（#memory-host）里。
   const memoryHost = document.getElementById("memory-host") || memoryPage;
   if (memoryForm.parentElement !== memoryHost) memoryHost.append(memoryForm, memoryList);
@@ -241,11 +423,18 @@ function restoreRecordNodes() {
 }
 
 function fillRecordsPanel(tab) {
-  currentRecords = tab === "notes" ? "notes" : "memory";
+  currentRecords = tab === "notes" || tab === "focus" ? tab : "memory";
   const body = document.getElementById("records-body");
   const heading = document.getElementById("records-heading");
   const sub = document.getElementById("records-sub");
-  if (currentRecords === "notes") {
+  if (currentRecords === "focus") {
+    // 电脑版没有「学习」页：专注和它的记录放在这个面板里。
+    heading.textContent = "专注";
+    sub.textContent = "学习专注的时长和收获。";
+    restoreRecordNodes();
+    body.append(document.getElementById("focus-body"));
+    if (window.KandifuFocus) window.KandifuFocus.renderList();
+  } else if (currentRecords === "notes") {
     heading.textContent = "笔记";
     sub.textContent = "讲解时会自动整理，也可以自己写一条。可以改，也可以删。";
     restoreRecordNodes();
@@ -266,9 +455,9 @@ function fillRecordsPanel(tab) {
 function showRecords(tab) {
   if (!isDesktop()) {
     restoreRecordNodes();
-    if (tab === "notes") {
+    if (tab === "notes" || tab === "focus") {
       showPage("study");
-      showStudy("notes");
+      showStudy(tab);
     } else {
       showPage("memory");
     }
@@ -283,11 +472,11 @@ function showPage(name) {
   if (!pages.includes(name)) name = "chat";
   const desktop = isDesktop();
   if (desktop && (name === "study" || name === "memory")) name = "chat";
-  if (!desktop && name === "records") name = currentRecords === "notes" ? "study" : "memory";
+  if (!desktop && name === "records") name = currentRecords === "notes" || currentRecords === "focus" ? "study" : "memory";
   currentPage = name;
   // 手机版靠这个标记决定要不要显示立绘和顶栏（只有聊天页显示）。
   document.querySelector(".app").dataset.page = name;
-  if (name !== "chat") setSheet(false, { restoreFocus: false });
+  if (name !== "chat" && dock.hidden) setCardHidden(false, { instant: true });
   if (name !== "records") restoreRecordNodes();
   for (const page of pages) {
     const visible = desktop ? page === "chat" || page === name : page === name;
@@ -307,7 +496,7 @@ function showPage(name) {
   if (location.hash !== hash) history.replaceState(null, "", location.pathname + location.search + hash);
   if (name === "chat" || desktop) scrollMessages(true);
   if (name === "settings") fillSettings();
-  if (name === "study" && !desktop && currentRecords === "notes") showStudy("notes");
+  if (name === "study" && !desktop && (currentRecords === "notes" || currentRecords === "focus")) showStudy(currentRecords);
 }
 
 function scrollMessages(force) {
@@ -337,12 +526,13 @@ function greetName() {
 function pickGreeting(hour) {
   const { user, buddy } = greetName();
   const who = user ? user + "，" : "";
-  if (hour < 5) return `${who}还没睡呀。我是${buddy}。如果眼睛已经酸了，今天就到这儿。`;
-  if (hour < 11) return `${who}早上好。我是${buddy}。今天想先看一小块吗？`;
-  if (hour < 14) return `${who}中午好。我是${buddy}。吃饭了再学，会更清醒一点。`;
-  if (hour < 18) return `${who}下午好。我是${buddy}。今天的计划还剩哪一条？`;
-  if (hour < 23) return `${who}晚上好。我是${buddy}。想说说今天学了什么，还是先休息？`;
-  return `${who}还没睡呀。我是${buddy}。要是还想学，就只看一小段，然后去睡觉。`;
+  // 只打个招呼，不提学习、不问计划（用户的决定：去掉学习提醒，也不管计划）。
+  if (hour < 5) return `${who}还没睡呀。我是${buddy}。`;
+  if (hour < 11) return `${who}早上好。我是${buddy}。`;
+  if (hour < 14) return `${who}中午好。我是${buddy}。`;
+  if (hour < 18) return `${who}下午好。我是${buddy}。`;
+  if (hour < 23) return `${who}晚上好。我是${buddy}。`;
+  return `${who}还没睡呀。我是${buddy}。`;
 }
 
 // 打开页面时按本地时间问一声。这是网页自己说的，不请求后端，所以不花钱。
@@ -365,6 +555,7 @@ function ensureGreeting() {
 
 function messageNode(message) {
   if (message.kind === "agent" && message.agent) return agentNode(message);
+  if (message.kind === "focus-note" && window.KandifuFocus) return window.KandifuFocus.noteNode(message);
   const wrap = document.createElement("article");
   wrap.className = "msg " + (message.role === "user" ? "user" : "assistant");
   wrap.dataset.id = message.id;
@@ -420,7 +611,45 @@ function messageNode(message) {
     col.appendChild(list);
   }
   wrap.appendChild(col);
+  if (message.role !== "user" && message.workoutLogged) attachWorkoutChip(wrap);
   return wrap;
+}
+
+// logMarkers 现在返回 { saved, unknown }。兼容旧写法（只返回数字）。
+async function markWorkoutLogged(replyId, pending) {
+  let result;
+  try {
+    result = await pending;
+  } catch {
+    return;
+  }
+  const saved = typeof result === "number" ? result : result && result.saved;
+  const unknown = Boolean(result && typeof result === "object" && result.unknown);
+  if (!(saved > 0) || unknown) return;
+  const message = state.messages.find((item) => item.id === replyId);
+  if (!message || message.workoutLogged) return;
+  message.workoutLogged = true; // 存在聊天记录里，刷新后小标签还在
+  persist();
+  const article = document.querySelector('.msg[data-id="' + CSS.escape(replyId) + '"]');
+  if (article) attachWorkoutChip(article);
+}
+
+function attachWorkoutChip(article) {
+  const col = article.querySelector(".msg-col");
+  if (!col || col.querySelector(".workout-chip")) return;
+  const chip = document.createElement("button");
+  chip.type = "button";
+  chip.className = "workout-chip";
+  chip.setAttribute("data-open-fitness", ""); // js/fitness.js 的全局点击监听会打开健身面板
+  chip.setAttribute("aria-label", "已记进健身记录，查看健身记录");
+  chip.textContent = "已记进健身记录 · 查看";
+  // 放在时间那一行里：时间 → 小标签 → 小喇叭，不另起一行
+  const time = col.querySelector(":scope > .time");
+  if (time) {
+    const tts = time.querySelector(".tts-btn"); // 小喇叭（js/tts.js）在的话，小标签放在它前面
+    if (tts) tts.before(chip);
+    else time.appendChild(chip);
+  } else col.appendChild(chip);
 }
 
 function renderChat() {
@@ -449,21 +678,20 @@ function updateBubble(id) {
 }
 
 function buildContext(intent) {
-  const today = todayStr();
-  const openPlans = state.plans.filter((plan) => !plan.done && (plan.scope === "weekly" || plan.date === today));
+  // 计划表只是你自己用的清单：不再发给她，她也不盯计划、不催学习。
   return {
     now: new Date().toLocaleString("zh-CN", { hour12: false }),
     localNow: KandifuCloud.localNow(),
     tz: KandifuCloud.timeZone(),
     intent: intent === "quiz" ? "quiz" : "chat",
-    studiedALot: state.checkins.filter((item) => item.date === today).length >= 4,
     memories: state.memories.slice(-20).map((item) => item.text),
-    plans: openPlans.map((plan) => (plan.scope === "weekly" ? "本周：" : "今天：") + plan.text),
     notes: state.notes.slice(-8).map((note) => {
       const link = note.sources && note.sources.length ? " 来源 " + note.sources.join(" ") : "";
       return `${note.title}：${note.body}${link}`;
     }),
     checkins: state.checkins.slice(-5).map((item) => `${item.date} ${item.summary}`),
+    // 学习专注模式：在不在专注、专注了几分钟、刚结束等着说收获（js/focus.js）。
+    ...(window.KandifuFocus ? { focus: window.KandifuFocus.context(intent) } : {}),
   };
 }
 
@@ -577,6 +805,7 @@ async function streamReply({ intent, toolResult, skipIds = [], image } = {}) {
   const citationLabels = {};
   let answeredBy = null;
   let confirm = null;
+  let autoAsk = "";
   try {
     await StudyApi.chat({
       url: workerBase(),
@@ -621,7 +850,9 @@ async function streamReply({ intent, toolResult, skipIds = [], image } = {}) {
       },
     });
     const parsed = stripTags(raw);
-    if (window.KandifuFitness) window.KandifuFitness.logMarkers(raw);
+    // 健身：回复里有运动标记就记到后端。真的记上了（后端收下了），这条回复的时间行里才出「已记进健身记录 · 查看」小标签。
+    // 不等它，免得健身那边慢了拖住聊天；出错就当没记上。
+    if (window.KandifuFitness) markWorkoutLogged(replyId, window.KandifuFitness.logMarkers(raw));
     const message = state.messages.find((item) => item.id === replyId);
     message.pending = false;
     message.sources = citations;
@@ -634,8 +865,12 @@ async function streamReply({ intent, toolResult, skipIds = [], image } = {}) {
       // 她想让小助手动手：留下她那句话（如果有），再放一张确认卡片，等你点。
       message.content = parsed.text;
       if (!message.content) state.messages = state.messages.filter((item) => item.id !== replyId);
+      const agentId = crypto.randomUUID();
+      const askKind = confirm.kind === "ask" ? "ask" : "make";
+      // 学习 / 工作上的问题（ask）：不弹确认，她说完这句就直接交给小助手。
+      if (askKind === "ask") autoAsk = agentId;
       pushMessage({
-        id: crypto.randomUUID(),
+        id: agentId,
         role: "assistant",
         kind: "agent",
         content: "",
@@ -643,6 +878,7 @@ async function streamReply({ intent, toolResult, skipIds = [], image } = {}) {
         sources: [],
         agent: {
           status: "confirm",
+          kind: askKind,
           task: String(confirm.task || ""),
           subdir: String(confirm.subdir || ""),
           pending: confirm.pending,
@@ -655,6 +891,8 @@ async function streamReply({ intent, toolResult, skipIds = [], image } = {}) {
     }
     const added = applySideEffects(parsed, citations);
     persist();
+    // 学习专注：她回复里的开始 / 结束 / 收获标记。
+    if (window.KandifuFocus && parsed.focus.length) window.KandifuFocus.afterReply(parsed.focus);
     if (parsed.reminders.length) setRemindersFromChat(parsed.reminders);
     // 人在聊天页时，记忆和学习页也要先画好，切过去才看得到新内容。
     renderChat();
@@ -663,7 +901,7 @@ async function streamReply({ intent, toolResult, skipIds = [], image } = {}) {
     if (added.memories && added.notes) toast("已记到记忆里，也整理了一条笔记");
     else if (added.memories) toast("已记到记忆里");
     else if (added.notes) toast("已整理成笔记");
-    if (confirm) setStatus("等你确认");
+    if (confirm && !autoAsk) setStatus("等你确认");
     else await refreshStatus();
   } catch (err) {
     const message = state.messages.find((item) => item.id === replyId);
@@ -686,6 +924,13 @@ async function streamReply({ intent, toolResult, skipIds = [], image } = {}) {
     sending = false;
     document.getElementById("send").disabled = false;
   }
+  if (autoAsk) await answerAgent(autoAsk, true);
+}
+
+// 交给小助手的文字。ask（学习 / 工作上的问题）前面加一句说明：只回答，不动文件。
+const ASK_PREFIX = "请直接回答下面这个问题，用简体中文，讲清楚思路和答案。只回答问题，不要新建、修改或删除文件，也不要运行会改动电脑的命令。\n\n问题：";
+function agentTaskText(card) {
+  return card.kind === "ask" ? ASK_PREFIX + card.task : card.task;
 }
 
 function bridgeBase() {
@@ -715,7 +960,7 @@ async function answerAgent(id, accepted) {
     sending = true;
     document.getElementById("send").disabled = true;
     card.status = "running";
-    card.progress = "正在让小助手做事…";
+    card.progress = card.kind === "ask" ? "正在把问题交给小助手…" : "正在让小助手做事…";
     persist();
     renderChat();
     setStatus("小助手在干活");
@@ -728,8 +973,9 @@ async function answerAgent(id, accepted) {
     }
     result = await runAgentJob(card, () => updateAgentCard(id), localToken);
     card.status = result.status === "done" ? "done" : "failed";
-    card.progress = result.status === "done" ? "小助手做完了" : result.error || "没做成";
+    card.progress = result.status === "done" ? (card.kind === "ask" ? "小助手回答了" : "小助手做完了") : result.error || "没做成";
     card.files = (result.files && result.files.created) || [];
+    if (card.kind === "ask") card.answer = String(result.answer || "").slice(0, 6000);
     persist();
     renderChat();
     sending = false;
@@ -742,7 +988,7 @@ async function runAgentJob(card, onProgress, knownToken) {
   const base = bridgeBase();
   try {
     const token = knownToken || (await StudyApi.bridgeToken(base));
-    const started = await StudyApi.bridgeStart(base, token, card.task, card.subdir);
+    const started = await StudyApi.bridgeStart(base, token, agentTaskText(card), card.subdir);
     for (;;) {
       await sleepMs(1500);
       const job = await StudyApi.bridgeJob(base, token, started.jobId);
@@ -781,7 +1027,10 @@ function agentNode(message) {
   box.className = "agent-card " + card.status;
   const title = document.createElement("div");
   title.className = "agent-title";
-  title.textContent = card.status === "confirm" ? "要让小助手在电脑上做这件事吗？" : "交给小助手的事";
+  const isAsk = card.kind === "ask";
+  // ask 不用确认：就算还停在 confirm（马上就会发出去），也不画确认按钮。
+  const needsConfirm = card.status === "confirm" && !isAsk;
+  title.textContent = isAsk ? "交给小助手的问题" : needsConfirm ? "要让小助手在电脑上做这件事吗？" : "交给小助手的事";
   box.appendChild(title);
   const task = document.createElement("p");
   task.className = "agent-task";
@@ -791,8 +1040,8 @@ function agentNode(message) {
   note.className = "agent-note";
   note.textContent =
     "点确认后，小助手可以在任务文件夹" + (card.subdir ? "里的「" + card.subdir + "」" : "") + "里新建、修改文件和运行命令。";
-  if (card.status === "confirm") box.appendChild(note);
-  if (card.status === "confirm") {
+  if (needsConfirm) box.appendChild(note);
+  if (needsConfirm) {
     const row = document.createElement("div");
     row.className = "agent-actions";
     const no = document.createElement("button");
@@ -810,9 +1059,25 @@ function agentNode(message) {
   } else {
     const progress = document.createElement("p");
     progress.className = "agent-progress";
-    const labels = { declined: "已取消，没有动你的电脑", running: card.progress || "正在让小助手做事…" };
+    const labels = {
+      declined: isAsk ? "已取消" : "已取消，没有动你的电脑",
+      running: card.progress || "正在让小助手做事…",
+      confirm: "正在把问题交给小助手…",
+    };
     progress.textContent = labels[card.status] || card.progress || "";
     box.appendChild(progress);
+    // ask：小助手的完整回答收在卡片里，点开看；她在下一条里只讲要点。
+    if (isAsk && card.answer) {
+      const more = document.createElement("details");
+      more.className = "agent-answer";
+      const summary = document.createElement("summary");
+      summary.textContent = "小助手的完整回答";
+      const body = document.createElement("div");
+      body.className = "agent-answer-body";
+      body.innerHTML = renderRich(card.answer);
+      more.append(summary, body);
+      box.appendChild(more);
+    }
     // 已经传回手机的文件有自己的下载区（agent-remote.js）；没传回来的，只列出电脑上的新文件名。
     if (card.files && card.files.length && !(card.outputs && card.outputs.length)) {
       const files = document.createElement("p");
@@ -824,112 +1089,6 @@ function agentNode(message) {
   }
   wrap.appendChild(box);
   return wrap;
-}
-
-function addPlan(scope, text) {
-  const clean = text.trim();
-  if (!clean) return false;
-  state.plans.push({
-    id: crypto.randomUUID(),
-    scope: scope === "weekly" ? "weekly" : "daily",
-    text: clean,
-    done: false,
-    date: todayStr(),
-    createdAt: Date.now(),
-  });
-  persist();
-  renderPlans();
-  return true;
-}
-
-function setPlanDone(id, done) {
-  const plan = state.plans.find((item) => item.id === id);
-  if (!plan) return;
-  plan.done = done;
-  persist();
-  renderPlans();
-}
-
-function deletePlan(id) {
-  state.plans = state.plans.filter((plan) => plan.id !== id);
-  persist();
-  renderPlans();
-}
-
-function clearDonePlans() {
-  state.plans = state.plans.filter((plan) => !plan.done);
-  persist();
-  renderPlans();
-}
-
-// 电脑版右上角的小计划表。和手机的「学习」页用的是同一份 state.plans。
-function renderPlanMini() {
-  const list = document.getElementById("plan-mini");
-  list.replaceChildren();
-  const today = todayStr();
-  const open = state.plans.filter((plan) => !plan.done).length;
-  document.getElementById("plan-count").textContent = state.plans.length ? `${open} 项没做` : "";
-  if (!state.plans.length) {
-    const empty = document.createElement("li");
-    empty.className = "plan-empty";
-    empty.textContent = "还没有计划。先定一件今天能做完的小事。";
-    list.appendChild(empty);
-    return;
-  }
-  for (const plan of state.plans) {
-    const item = document.createElement("li");
-    item.className = "plan-item" + (plan.done ? " done" : "");
-    item.dataset.id = plan.id;
-    const label = plan.scope === "weekly" ? "本周" : plan.date === today ? "今天" : plan.date;
-    item.innerHTML = `
-      <label>
-        <input type="checkbox" ${plan.done ? "checked" : ""} aria-label="完成" />
-        <span class="plan-text"><em>${escapeHtml(label)}</em>${escapeHtml(plan.text)}</span>
-      </label>
-      <button type="button" class="plan-del" data-action="delete-plan" aria-label="删除这一条">×</button>`;
-    list.appendChild(item);
-  }
-  if (state.plans.some((plan) => plan.done)) {
-    const clear = document.createElement("li");
-    clear.className = "plan-clear";
-    clear.innerHTML = '<button type="button" class="linkish" data-action="clear-done">清掉已完成的</button>';
-    list.appendChild(clear);
-  }
-}
-
-function renderPlans() {
-  renderPlanMini();
-  const box = document.getElementById("plan-list");
-  box.replaceChildren();
-  if (!state.plans.length) {
-    box.innerHTML = '<p class="empty">计划还是空的。先定一件今天能做完的小事。</p>';
-    return;
-  }
-  const today = todayStr();
-  for (const plan of state.plans) {
-    const card = document.createElement("article");
-    card.className = "card" + (plan.done ? " done" : "");
-    card.dataset.id = plan.id;
-    const label = plan.scope === "weekly" ? "本周" : plan.date === today ? "今天" : plan.date;
-    card.innerHTML = `
-      <div class="plan-line">
-        <input type="checkbox" ${plan.done ? "checked" : ""} aria-label="完成" />
-        <div>
-          <span class="tag">${escapeHtml(label)}</span>
-          <p>${escapeHtml(plan.text)}</p>
-        </div>
-      </div>
-      <div class="actions"><button type="button" data-action="delete-plan">删除</button></div>`;
-    box.appendChild(card);
-  }
-  if (state.plans.some((plan) => plan.done)) {
-    const clear = document.createElement("button");
-    clear.type = "button";
-    clear.className = "linkish";
-    clear.dataset.action = "clear-done";
-    clear.textContent = "清掉已完成的";
-    box.appendChild(clear);
-  }
 }
 
 function renderCheckins() {
@@ -1025,7 +1184,7 @@ function showStudy(tab) {
   document.querySelectorAll("#page-study .seg button").forEach((button) => {
     button.classList.toggle("active", button.dataset.study === tab);
   });
-  document.getElementById("panel-plan").hidden = tab !== "plan";
+  document.getElementById("panel-focus").hidden = tab !== "focus";
   document.getElementById("panel-checkin").hidden = tab !== "checkin";
   document.getElementById("panel-notes").hidden = tab !== "notes";
 }
@@ -1042,7 +1201,8 @@ let cgPending = null;
 
 function cgApply(src) {
   const isPh = src === CG_PLACEHOLDER;
-  for (const id of ["cg", "cg-bg"]) {
+  for (const id of ["cg", "cg-bg", "cg-backdrop"]) {
+    if (id === "cg-backdrop" && !document.getElementById(id)) continue;
     const img = document.getElementById(id);
     img.src = src;
     img.classList.toggle("is-ph", isPh);
@@ -1129,7 +1289,8 @@ function applyBuddy() {
     document.title = "AI 学习搭档";
   }
   const src = StudyCard.avatarSrc(card);
-  setCg(src);
+  // 学习专注中、又放了专注立绘时，换成那张；没放就还是平时这张。头像不跟着换。
+  setCg(window.KandifuFocus ? window.KandifuFocus.portrait(src) : src);
   document.getElementById("avatar").src = src;
   document.querySelectorAll(".avatar-sm").forEach((img) => {
     img.src = src;
@@ -1198,6 +1359,33 @@ function readProvider() {
   return picked && picked.value === "gemini" ? "gemini" : "grok";
 }
 
+// ---------- 手机：对话框透明度（聊天卡片玻璃底色的不透明度，0.2–1） ----------
+function applyCardAlpha() {
+  const a = Number.isFinite(state.settings.cardAlpha) ? state.settings.cardAlpha : 0.6;
+  document.documentElement.style.setProperty("--card-alpha", String(a));
+}
+
+// ---------- 手机：底栏样式（solid 不透明 / glass 毛玻璃） ----------
+function applyNavStyle() {
+  const app = document.querySelector(".app");
+  app.dataset.nav = state.settings.navStyle === "glass" ? "glass" : "solid";
+}
+
+function fillNavStyle() {
+  const current = state.settings.navStyle === "glass" ? "glass" : "solid";
+  document.querySelectorAll('input[name="nav-style"]').forEach((radio) => {
+    radio.checked = radio.value === current;
+  });
+}
+
+function fillCardAlpha() {
+  const percent = Math.round((Number.isFinite(state.settings.cardAlpha) ? state.settings.cardAlpha : 0.6) * 100);
+  const slider = document.getElementById("card-alpha");
+  if (slider) slider.value = String(percent);
+  const out = document.getElementById("card-alpha-val");
+  if (out) out.textContent = percent + "%";
+}
+
 function fillSettings() {
   const configUrl = (window.STUDY_CONFIG && window.STUDY_CONFIG.workerUrl) || "";
   document.getElementById("config-url").textContent = configUrl || "（还没写）";
@@ -1205,6 +1393,8 @@ function fillSettings() {
   document.getElementById("access-code").value = accessCode();
   document.getElementById("mock-mode").checked = Boolean(state.settings.mockMode);
   fillProvider();
+  fillCardAlpha();
+  fillNavStyle();
   fillCardForm();
   renderCloudPanel();
 }
@@ -1316,58 +1506,6 @@ function bind() {
     if (button) showStudy(button.dataset.study);
   });
 
-  document.getElementById("plan-form").addEventListener("submit", (event) => {
-    event.preventDefault();
-    const text = document.getElementById("plan-text").value.trim();
-    if (!text) return;
-    addPlan(document.getElementById("plan-scope").value, text);
-    document.getElementById("plan-text").value = "";
-  });
-
-  document.getElementById("plan-list").addEventListener("change", (event) => {
-    if (event.target.type !== "checkbox") return;
-    const id = event.target.closest("[data-id]").dataset.id;
-    setPlanDone(id, event.target.checked);
-  });
-
-  document.getElementById("plan-list").addEventListener("click", (event) => {
-    const button = event.target.closest("button");
-    if (!button) return;
-    if (button.dataset.action === "clear-done") {
-      clearDonePlans();
-      return;
-    }
-    if (button.dataset.action === "delete-plan") {
-      deletePlan(button.closest("[data-id]").dataset.id);
-    }
-  });
-
-  // 电脑版：右上角计划表、设置齿轮。
-  const mini = document.getElementById("plan-mini");
-  mini.addEventListener("change", (event) => {
-    if (event.target.type !== "checkbox") return;
-    setPlanDone(event.target.closest("[data-id]").dataset.id, event.target.checked);
-  });
-  mini.addEventListener("click", (event) => {
-    const button = event.target.closest("button");
-    if (!button) return;
-    if (button.dataset.action === "clear-done") clearDonePlans();
-    else if (button.dataset.action === "delete-plan") deletePlan(button.closest("[data-id]").dataset.id);
-  });
-  document.getElementById("plan-mini-form").addEventListener("submit", (event) => {
-    event.preventDefault();
-    const input = document.getElementById("plan-mini-text");
-    if (addPlan(document.getElementById("plan-mini-scope").value, input.value)) input.value = "";
-  });
-  document.getElementById("plan-toggle").addEventListener("click", (event) => {
-    if (!isDesktop()) {
-      setSheet(false);
-      return;
-    }
-    const widget = document.getElementById("plan-widget");
-    const folded = widget.classList.toggle("folded");
-    event.currentTarget.setAttribute("aria-expanded", String(!folded));
-  });
   document.getElementById("gear").addEventListener("click", () => {
     editing = null;
     showPage(currentPage === "settings" ? "chat" : "settings");
@@ -1393,15 +1531,13 @@ function bind() {
   });
   document.getElementById("settings-close").addEventListener("click", () => showPage("chat"));
   document.getElementById("records-close").addEventListener("click", () => showPage("chat"));
-  document.getElementById("plan-mobile").addEventListener("click", () => {
-    setSheet(!document.querySelector(".app").classList.contains("sheet-open"));
+  window.addEventListener("resize", fitAppHeight);
+  window.addEventListener("orientationchange", fitAppHeight);
+  window.addEventListener("pageshow", fitAppHeight);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) fitAppHeight();
   });
-  document.getElementById("sheet-backdrop").addEventListener("click", () => setSheet(false));
-  document.getElementById("plan-open-study").addEventListener("click", () => {
-    setSheet(false, { restoreFocus: false });
-    editing = null;
-    showPage("study");
-  });
+  bindDock();
   if (window.visualViewport) {
     window.visualViewport.addEventListener("resize", updateKeyboard);
     window.visualViewport.addEventListener("scroll", updateKeyboard);
@@ -1410,17 +1546,14 @@ function bind() {
     setTimeout(() => scrollMessages(true), 300);
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !isDesktop() && document.querySelector(".app").classList.contains("sheet-open")) {
-      setSheet(false);
-      return;
-    }
     if (event.key === "Escape" && isDesktop() && (currentPage === "settings" || currentPage === "records")) {
       showPage("chat");
     }
   });
   // 拖动窗口宽度跨过 900px 时，重新摆一次页面。
   desktopQuery.addEventListener("change", () => {
-    setSheet(false, { restoreFocus: false });
+    setCardHidden(false, { instant: true });
+    fitAppHeight();
     updateKeyboard();
     if (!isDesktop() && currentPage === "records") {
       const tab = currentRecords;
@@ -1633,7 +1766,7 @@ function bind() {
       toast("现在本来就没有角色卡");
       return;
     }
-    const ok = confirm("只删除这台浏览器里的角色卡。聊天、计划和笔记还在。确定吗？");
+    const ok = confirm("只删除这台浏览器里的角色卡。聊天、专注记录和笔记还在。确定吗？");
     if (!ok) return;
     StudyCard.remove();
     pendingAvatar = null;
@@ -1653,6 +1786,24 @@ function bind() {
     persist();
     toast("设置已保存");
     refreshStatus();
+  });
+
+  // 对话框透明度：拖的时候实时变，松手存起来。
+  const alphaSlider = document.getElementById("card-alpha");
+  alphaSlider.addEventListener("input", () => {
+    state.settings.cardAlpha = Math.min(1, Math.max(0.2, Number(alphaSlider.value) / 100));
+    applyCardAlpha();
+    fillCardAlpha();
+  });
+  alphaSlider.addEventListener("change", persist);
+
+  // 底栏样式：点一下就生效，马上存起来。
+  document.querySelectorAll('input[name="nav-style"]').forEach((radio) => {
+    radio.addEventListener("change", () => {
+      state.settings.navStyle = radio.value === "glass" ? "glass" : "solid";
+      applyNavStyle();
+      persist();
+    });
   });
 
   // 换模型不用再点「保存设置」：点一下就生效，下一句话就用新的。
@@ -1684,6 +1835,10 @@ function bind() {
       state = StudyStore.normalize(JSON.parse(await file.text()));
       persist();
       editing = null;
+      // 备份里的专注记录：和云端那份合并（改得晚的算），不会把云端更新的记录盖掉。
+      if (window.KandifuFocus) {
+        window.KandifuFocus.sync();
+      }
       renderAll();
       toast("备份已经导入");
       refreshStatus();
@@ -1693,9 +1848,16 @@ function bind() {
   });
 
   document.getElementById("clear-data").addEventListener("click", () => {
-    const ok = confirm("这会删掉这台浏览器里的聊天、记忆、计划和笔记。角色卡和已经导出的文件不受影响。确定吗？");
+    const ok = confirm("这会删掉这台浏览器里的聊天、记忆、专注记录、打卡和笔记。角色卡和已经导出的文件不受影响。确定吗？");
     if (!ok) return;
+    const oldFocus = state.focus;
     state = StudyStore.blank();
+    // 专注记录留「已删除」记号并同步到云端，免得下次同步又从云端回来。
+    if (oldFocus) {
+      state.focus = oldFocus;
+      if (window.KandifuFocus) window.KandifuFocus.clear();
+    }
+    persist();
     ensureGreeting();
     editing = null;
     renderAll();
@@ -2011,8 +2173,9 @@ function bootCloud() {
 }
 
 function renderAll() {
+  applyCardAlpha();
+  applyNavStyle();
   renderChat();
-  renderPlans();
   renderCheckins();
   renderNotes();
   renderMemory();
@@ -2032,6 +2195,8 @@ function boot() {
   showPage(isDesktop() ? "chat" : hash || "chat");
   refreshStatus();
   updateKeyboard();
+  fitAppHeight();
+  showDiag();
 }
 
 boot();

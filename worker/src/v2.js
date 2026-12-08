@@ -21,6 +21,19 @@ import {
 } from "./store.js";
 import { pushReady, sendToDevice, sendToAll } from "./push.js";
 import { runTick } from "./proactive.js";
+import { setFocus } from "./focus.js";
+import { mergeLogs, readLog, writeLog } from "./focuslog.js";
+
+async function syncCheerState(env, active, now) {
+  try {
+    const row = await env.DB.prepare("SELECT focus_started_at FROM state WHERE id = 1").first();
+    const current = row && row.focus_started_at ? Number(row.focus_started_at) : null;
+    if (active && current !== active.startedAt) await setFocus(env, true, now, active.startedAt);
+    else if (!active && current) await setFocus(env, false, now);
+  } catch {
+    // 0005 还没跑：不影响记录同步。
+  }
+}
 
 const DEVICE_ID = /^[A-Za-z0-9-]{8,64}$/;
 
@@ -61,7 +74,8 @@ export async function handleV2(request, env, url, origin, json) {
   const path = url.pathname;
   const method = request.method;
   if (!path.startsWith("/api/push/") && !path.startsWith("/api/prefs") && !path.startsWith("/api/persona")
-    && !path.startsWith("/api/reminders") && !path.startsWith("/api/inbox") && !path.startsWith("/api/dev/")) {
+    && !path.startsWith("/api/reminders") && !path.startsWith("/api/inbox") && !path.startsWith("/api/dev/")
+    && path !== "/api/focus" && path !== "/api/focus/log") {
     return null;
   }
 
@@ -78,7 +92,8 @@ export async function handleV2(request, env, url, origin, json) {
     if (env.DEV_TICK !== "1" || !env.DB) return json({ error: "没有这个地址。" }, 404, origin);
     if (method === "POST") {
       const data = (await body(request)) || {};
-      const cols = ["last_user_at", "last_proactive_at", "unanswered", "morning_date", "night_date", "night_ts", "ping_date", "ping_count"];
+      const cols = ["last_user_at", "last_proactive_at", "unanswered", "morning_date", "night_date", "night_ts", "ping_date", "ping_count",
+        "focus_started_at", "focus_cheers", "focus_last_cheer_at"];
       await env.DB.prepare("INSERT OR IGNORE INTO state (id) VALUES (1)").run();
       for (const col of cols) {
         if (col in data) await env.DB.prepare(`UPDATE state SET ${col} = ?1 WHERE id = 1`).bind(data[col]).run();
@@ -211,6 +226,36 @@ export async function handleV2(request, env, url, origin, json) {
   if (rem && method === "DELETE") {
     const changes = await deleteReminder(env, rem[1]);
     return json({ ok: changes > 0 }, changes ? 200 : 404, origin);
+  }
+
+  // ---------- 学习专注模式 ----------
+  // 网页开始 / 结束专注时调用。后端只记「现在在不在专注、从几点开始」，给后台加油用。专注记录本身走 /api/focus/log（云端副本）。
+  if (path === "/api/focus" && method === "POST") {
+    const data = await body(request);
+    if (!data || typeof data.active !== "boolean") return json({ error: "要说明是开始还是结束。" }, 400, origin);
+    try {
+      return json(await setFocus(env, data.active, now, data.startedAt), 200, origin);
+    } catch (err) {
+      // 多半是 0005 迁移还没跑。网页会安静地忽略，专注模式照样能用，只是没有后台加油。
+      return json({ error: "后台还没准备好专注模式（数据库要先升级）。", code: "focus_schema" }, 503, origin);
+    }
+  }
+
+  // 专注记录的云端副本：网页把自己那份送来，和云端那份合并，存回去，再把合并结果给网页。
+  if (path === "/api/focus/log" && method === "POST") {
+    if (!cloudReady(env)) return json({ error: "云端功能还没开通（缺数据库或 PERSONA_KEY）。", code: "no_cloud" }, 503, origin);
+    const data = await body(request);
+    if (!data || typeof data !== "object") return json({ error: "专注记录格式不对。" }, 400, origin);
+    try {
+      const merged = mergeLogs(await readLog(env), data, now);
+      await writeLog(env, merged, now);
+      // 后台加油看的是 state.focus_started_at：跟着合并后的「正在进行的那段」走（别的设备开始 / 结束了也算）。
+      await syncCheerState(env, merged.active, now);
+      return json({ log: merged }, 200, origin);
+    } catch (err) {
+      // 多半是 0006 迁移还没跑。网页会安静地只用本机那份。
+      return json({ error: "后台还没准备好专注记录的云端副本（数据库要先升级）。", code: "focus_log_schema" }, 503, origin);
+    }
   }
 
   // ---------- 收件箱 ----------

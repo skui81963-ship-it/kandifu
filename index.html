@@ -39,6 +39,9 @@
         换图只走 js/app.js 里的 setCg(url)。第二版做「情绪换立绘」时，
         只要在情绪变化时调用 setCg(某张图的地址) 就行，不用改这里。
       -->
+      <!-- 手机版：整屏的模糊底（和 #cg-bg 同一张图、同样的模糊）。对话框藏起来后，立绘下面那半屏露出的就是它。
+           它在 .cg-stage 外面、排在它前面，所以不会影响立绘本身的大小和裁切；换图跟着 setCg() 里的 cgApply() 走。电脑版不显示。 -->
+      <img id="cg-backdrop" class="cg-backdrop is-ph" src="assets/placeholder.svg" alt="" aria-hidden="true" />
       <div id="cg-stage" class="cg-stage" aria-hidden="true">
         <img id="cg-bg" class="cg-bg is-ph" src="assets/placeholder.svg" alt="" />
         <img id="cg" class="cg is-ph" src="assets/placeholder.svg" alt="" />
@@ -51,31 +54,18 @@
           <p id="buddy-sub">还没有角色卡，现在是中立的学习搭档</p>
         </div>
         <p id="status" class="status" aria-live="polite">准备好了</p>
-        <button id="plan-mobile" class="plan-fab" type="button" aria-label="打开计划表" aria-expanded="false" aria-controls="plan-widget" title="计划表">计</button>
         <button id="journal" class="gear journal-btn" type="button" aria-label="打开记忆和笔记" aria-expanded="false" aria-controls="page-records" title="记忆与笔记">记</button>
         <button id="gear" class="gear" type="button" aria-label="打开设置" aria-expanded="false" aria-controls="page-settings" title="设置">⚙</button>
       </header>
 
-      <!-- 计划表。电脑版固定在右上角；手机版平时收起，点顶栏的「计」从底部滑出来（和「学习」页是同一份计划）。 -->
-      <div id="sheet-backdrop" class="sheet-backdrop" aria-hidden="true"></div>
-      <aside id="plan-widget" class="plan-widget" aria-label="计划表" tabindex="-1">
-        <button id="plan-toggle" class="plan-head" type="button" aria-expanded="true">
-          <span>计划表</span>
-          <span id="plan-count" class="plan-count"></span>
-        </button>
-        <div id="plan-body" class="plan-body">
-          <ul id="plan-mini" class="plan-mini"></ul>
-          <form id="plan-mini-form" class="plan-mini-form">
-            <select id="plan-mini-scope" aria-label="每天还是每周">
-              <option value="daily">今天</option>
-              <option value="weekly">本周</option>
-            </select>
-            <input id="plan-mini-text" maxlength="120" placeholder="加一条…" required />
-            <button class="btn" type="submit" aria-label="加入计划">＋</button>
-          </form>
-          <button id="plan-open-study" class="btn ghost sheet-only" type="button">打开学习页</button>
-        </div>
-      </aside>
+      <!-- 学习专注中才出现：计时和「结束」。平时藏着，所以不专注时页面和以前一样。 -->
+      <div id="focus-pill" class="focus-pill" role="status" hidden>
+        <span class="focus-pill-dot" aria-hidden="true"></span>
+        <span>专注中</span>
+        <span id="focus-pill-clock" class="focus-pill-clock">0:00</span>
+        <button id="focus-pill-end" type="button">结束</button>
+      </div>
+
       <svg class="meander" viewBox="0 0 120 12" preserveAspectRatio="none" aria-hidden="true">
         <path
           d="M0 6 H8 V2 H16 V10 H24 V2 H32 V10 H40 V6 H48 V2 H56 V10 H64 V2 H72 V10 H80 V6 H88 V2 H96 V10 H104 V2 H112 V10 H120"
@@ -87,6 +77,8 @@
 
       <main>
         <section id="page-chat" class="page">
+          <!-- 手机版：把手。往下拖或点一下，把对话框和底栏一起藏起来，只看立绘；电脑版不显示。 -->
+          <button id="card-handle" class="card-handle" type="button" aria-controls="page-chat" aria-expanded="true" aria-label="收起对话框"></button>
           <div id="messages" class="messages" aria-live="polite"></div>
           <div id="attach-preview" class="attach-preview" hidden></div>
           <form id="composer" class="composer">
@@ -109,29 +101,38 @@
         <section id="page-study" class="page" hidden>
           <div class="page-intro">
             <h2>学习</h2>
-            <p>把计划定小一点。做完可以打卡，也可以让搭档根据笔记出题。</p>
+            <p>学习专注、打卡和笔记都在这里。</p>
           </div>
           <div class="seg" role="tablist">
-            <button type="button" class="active" data-study="plan">计划</button>
+            <button type="button" class="active" data-study="focus">专注</button>
             <button type="button" data-study="checkin">打卡</button>
             <button type="button" data-study="notes">笔记</button>
           </div>
           <div class="scroll">
-            <div id="panel-plan">
-              <form id="plan-form" class="stack">
-                <label>
-                  加一条
-                  <span class="row">
-                    <select id="plan-scope" aria-label="每天还是每周">
-                      <option value="daily">今天</option>
-                      <option value="weekly">本周</option>
-                    </select>
-                    <input id="plan-text" maxlength="120" placeholder="例如：看完一个 HTML 例子" required />
-                  </span>
-                </label>
-                <button class="btn" type="submit">放进计划</button>
-              </form>
-              <div id="plan-list" class="list"></div>
+            <div id="panel-focus">
+              <div id="focus-body" class="focus-body">
+                <div class="focus-now">
+                  <p id="focus-state" class="focus-state">现在没有在专注</p>
+                  <p id="focus-clock" class="focus-clock" hidden>0:00</p>
+                  <button id="focus-toggle" class="btn" type="button">开始专注</button>
+                  <p class="hint">也可以在聊天里跟她说要开始专注、或者学完了。</p>
+                </div>
+                <h3 class="focus-h">专注记录</h3>
+                <p id="focus-total" class="hint"></p>
+                <div id="focus-list" class="list"></div>
+                <details class="focus-cg">
+                  <summary>专注时的立绘</summary>
+                  <img id="focus-cg-preview" class="card-preview" src="assets/placeholder.svg" alt="" />
+                  <div class="row">
+                    <label class="btn ghost file-btn">
+                      选择图片
+                      <input id="focus-cg-file" type="file" accept="image/png,image/jpeg,image/webp" />
+                    </label>
+                    <button id="focus-cg-clear" class="btn ghost" type="button" hidden>不用了，用平时那张</button>
+                  </div>
+                  <p class="hint">图片只存在这台浏览器里，不会上传，也不会进公开仓库。没选时专注也用平时那张立绘。</p>
+                </details>
+              </div>
             </div>
             <div id="panel-checkin" hidden>
               <form id="checkin-form" class="stack">
@@ -201,6 +202,29 @@
                 <button class="btn" type="button" id="open-memory">记忆</button>
                 <button class="btn ghost" type="button" id="open-notes">笔记</button>
               </div>
+            </div>
+
+            <div class="stack settings-block alpha-block">
+              <h3>对话框</h3>
+              <label for="card-alpha" class="alpha-head"><span>对话框透明度</span><output id="card-alpha-val" for="card-alpha">60%</output></label>
+              <input id="card-alpha" type="range" min="20" max="100" step="5" value="60" aria-describedby="card-alpha-hint" />
+              <div class="alpha-ends" aria-hidden="true"><span>更透明</span><span>更不透明</span></div>
+              <div class="alpha-preview" aria-hidden="true">
+                <div class="alpha-preview-card"><span class="alpha-preview-bubble">这是对话框的样子</span></div>
+              </div>
+              <p id="card-alpha-hint" class="hint">只改对话框这块「玻璃」，人物的气泡不变。</p>
+            </div>
+
+            <div class="stack settings-block alpha-block navstyle-block">
+              <h3>底栏</h3>
+              <fieldset class="provider-pick navstyle-pick">
+                <legend>底栏样式</legend>
+                <div class="provider-opts">
+                  <label class="provider-opt"><input type="radio" name="nav-style" value="solid" checked /><span>不透明</span></label>
+                  <label class="provider-opt"><input type="radio" name="nav-style" value="glass" /><span>毛玻璃</span></label>
+                </div>
+                <p class="hint">毛玻璃底栏和对话框用同样的模糊、同样的透明度（跟着上面的滑块变）。</p>
+              </fieldset>
             </div>
 
             <form id="card-form" class="stack">
@@ -333,7 +357,7 @@
 
             <div class="stack settings-block">
               <h3>备份</h3>
-              <p class="hint">导出一个 JSON 文件，就是全部聊天、记忆、计划和笔记。换浏览器之前先导出。</p>
+              <p class="hint">导出一个 JSON 文件，就是全部聊天、记忆、专注记录、打卡和笔记。换浏览器之前先导出。</p>
               <div class="row">
                 <button class="btn" type="button" id="export-data">导出</button>
                 <label class="btn ghost file-btn">
@@ -354,6 +378,7 @@
             <div id="records-tabs" class="seg records-seg" role="tablist">
               <button type="button" class="active" data-records="memory">记忆</button>
               <button type="button" data-records="notes">笔记</button>
+              <button type="button" data-records="focus">专注</button>
             </div>
           </div>
           <div id="records-body" class="scroll inset"></div>
@@ -379,5 +404,6 @@
     <script src="js/agent-remote.js"></script>
     <script src="js/tts.js"></script>
     <script src="js/fitness.js"></script>
+    <script src="js/focus.js"></script>
   </body>
 </html>
