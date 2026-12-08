@@ -245,6 +245,7 @@ function fitAppHeight() {
   const short = gap > 0 && gap <= 80;
   app.classList.toggle("short-vp", short);
   app.style.setProperty("--vp-gap", (short ? gap : 0) + "px");
+  updateSheetBase();
   refreshDock();
 }
 
@@ -312,6 +313,8 @@ function showDiag() {
     const modes = ["standalone", "fullscreen", "minimal-ui", "browser"].filter((m) => window.matchMedia("(display-mode: " + m + ")").matches);
     const handle = document.getElementById("card-handle").getBoundingClientRect();
     const html = getComputedStyle(document.documentElement).backgroundColor;
+    const frost = document.getElementById("cg-frost");
+    const back = document.getElementById("cg-backdrop");
     box.textContent =
       "innerH " + window.innerHeight + "  innerW " + window.innerWidth + "  outerH " + window.outerHeight + "\n" +
       "screen " + window.screen.width + "x" + window.screen.height + "  vv.h " + (vv ? Math.round(vv.height) : "-") + "  vv.top " + (vv ? Math.round(vv.offsetTop) : "-") + "\n" +
@@ -321,7 +324,9 @@ function showDiag() {
       "app " + Math.round(app.top) + "→" + Math.round(app.bottom) + "  nav " + Math.round(nav.top) + "→" + Math.round(nav.bottom) + "\n" +
       "handle " + Math.round(handle.top) + "→" + Math.round(handle.bottom) + "  page " + (appEl.dataset.page || "-") + (appEl.classList.contains("card-hidden") ? " (藏起)" : "") + "\n" +
       "--app-h " + (appEl.style.getPropertyValue("--app-h") || "-") + "  --vp-gap " + (appEl.style.getPropertyValue("--vp-gap") || "-") + "  short-vp " + appEl.classList.contains("short-vp") + "\n" +
-      "html 底色 " + html;
+      "html 底色 " + html + "\n" +
+      "玻璃 --sheet-base " + (appEl.style.getPropertyValue("--sheet-base") || "-") + "  糊图 " + (frost ? (frost.complete ? frost.naturalWidth + "x" + frost.naturalHeight : "加载中") + (frost.classList.contains("is-ph") ? "(占位)" : "") : "-") +
+      "  背景图 " + (back ? (back.complete ? back.naturalWidth + "x" + back.naturalHeight : "加载中") : "-");
   };
   tick();
   window.addEventListener("resize", tick);
@@ -342,6 +347,17 @@ function dockMax() {
   const sab = parseFloat(getComputedStyle(nav).paddingBottom) || 0;
   const gap = Math.max(sab, 8);
   return Math.max(0, Math.round(app.getBoundingClientRect().bottom - main.getBoundingClientRect().top - gap - 30));
+}
+
+// 对话框毛玻璃板（#card-glass）里那张糊过的立绘要和整屏立绘对齐，需要知道板的上沿（展开时）离 .app 顶多远。
+// main 的位置会变（键盘起来、立绘区压矮、换页），所以每次量一遍写进 --sheet-base。
+function updateSheetBase() {
+  const app = document.querySelector(".app");
+  const main = document.querySelector("main");
+  if (!app || !main || isDesktop()) return;
+  const base = Math.round(main.getBoundingClientRect().top - app.getBoundingClientRect().top);
+  const prev = app.style.getPropertyValue("--sheet-base");
+  if (prev !== base + "px") app.style.setProperty("--sheet-base", base + "px");
 }
 
 function setDock(y, animate) {
@@ -1267,8 +1283,8 @@ let cgPending = null;
 
 function cgApply(src) {
   const isPh = src === CG_PLACEHOLDER;
-  for (const id of ["cg", "cg-bg", "cg-backdrop"]) {
-    if (id === "cg-backdrop" && !document.getElementById(id)) continue;
+  for (const id of ["cg", "cg-bg", "cg-backdrop", "cg-frost"]) {
+    if ((id === "cg-backdrop" || id === "cg-frost") && !document.getElementById(id)) continue;
     const img = document.getElementById(id);
     img.src = src;
     img.classList.toggle("is-ph", isPh);
@@ -2267,6 +2283,10 @@ function boot() {
   refreshStatus();
   updateKeyboard();
   fitAppHeight();
+  // main 的位置一变（键盘起来、立绘区压矮、换页、转屏），毛玻璃板里那张糊过的立绘就要跟着重新对齐
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver(updateSheetBase).observe(document.querySelector("main"));
+  }
   showDiag();
 }
 
