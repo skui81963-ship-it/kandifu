@@ -36,7 +36,8 @@
 | `worker/tts.js` | `/api/tts` 语音合成（Fish，火山备选）。钥匙 `FISH_API_KEY` 和音色 `FISH_VOICE_ID` 只放 Secret。总开关 `TTS_ENABLED` 在 `wrangler.toml` |
 | `js/cloud.js` | 第二版：通知、提醒、收件箱、云端人设 |
 | `sw.js` | 第二版：收到推送时弹通知（Service Worker） |
-| `worker/src/index.js` | 转发到 xAI；没有钥匙时走演示回复；每分钟的定时任务入口 |
+| `worker/src/index.js` | 转发到 xAI（Grok）或 Gemini；没有钥匙时走演示回复；每分钟的定时任务入口 |
+| `worker/src/gemini.js` | Gemini 这条路：拼请求、读流、安全设置、把报错翻成中文（设置里可在 Grok 和 Gemini 间切换） |
 | `worker/src/v2.js` | 第二版的接口：通知、提醒、收件箱、云端人设、设置 |
 | `worker/src/proactive.js` | 第二版：到点提醒、早安晚安、主动消息（定时任务） |
 | `worker/src/schedule.js` | 第二版：时区、安静时段、「该不该主动说话」的规则 |
@@ -161,6 +162,18 @@ python3 -m http.server 5500
 ## 模型
 
 2026 年 12 月的 [xAI 文档](https://docs.x.ai/developers/models)里，旗舰模型是 `grok-4.7`。联网搜索在 [Responses API](https://docs.x.ai/developers/tools/web-search)：`https://api.x.ai/v1/responses`，工具是 `web_search`。旧的 `/v1/chat/completions` 已不再提供联网搜索，所以这里不用它。模型名在 `worker/wrangler.toml` 的 `XAI_MODEL`。
+
+## Gemini（第二个聊天模型）
+
+设置里的「聊天用哪个模型」可以在 Grok 和 Gemini 之间切换，选择存在这台浏览器里，每次聊天都会带上。人设、记忆、看图、叫小助手做事两边完全一样，只是换了大脑；回复下面的小字会写是哪个模型回的。
+
+- 后端用 Gemini 官方的 `streamGenerateContent`（无状态，对话由我们带过去，Google 不替我们存）。默认模型 `gemini-4-hydrogen`：2026 年 12 月的[官方模型表](https://ai.google.dev/gemini-api/docs/models)里 Gemini 4 有 carbon（最强）、neon、hydrogen（快、便宜）三档，只有 hydrogen 有免费额度。想换，设 `GEMINI_MODEL`。
+- 钥匙 `GEMINI_API_KEY` 只放 Worker 的 Secret（`npx wrangler secret put GEMINI_API_KEY`）。没放时，选了 Gemini 会明确提示，不会悄悄变演示。`/api/health` 里的 `providers` 只告诉网页「有没有钥匙」。
+- 安全设置：Google 允许调的 5 类全部设为最松（`OFF`），我们没有再加任何自己的过滤。Google 写死的底线（比如涉及未成年人的内容）关不掉。被拦下来或回复为空时，网页会显示中文说明，不会卡住。
+- 地区：Gemini 不服务香港和中国大陆，Worker 有时会从香港机房发出请求，Google 就会回 `User location is not supported`。后端认得这个错误并给出中文说明；要彻底避免，见 `wrangler.toml` 末尾的 `[placement]` 说明。
+- 联网搜索用 Google Search（官方的「内置工具 + 自定义函数」组合）。免费档没有这个功能，后端会自动去掉它再试一次，聊天照常。
+
+钥匙怎么拿见 `docs/gemini-key-guide.md`。
 
 看图：聊天框旁的图片按钮可以发一张图（电脑选文件；iPhone 可拍照或选相册）。网页先把图缩到最长边 1600 像素、压成 1MB 以内的 JPEG，后端用 Responses API 的 `input_image`（[图片理解文档](https://docs.x.ai/docs/guides/image-understanding)）发给 `grok-4.7`，支持 JPEG、PNG、WebP。只有最新一轮带真图，更早的图在历史里变成 `[图片]`。图片不存服务器、不进日志；本地聊天记录里只留一张小缩略图（最近 30 张）。如果以后想换成别的看图模型，在 Worker 里设 `XAI_VISION_MODEL`，只对带图的那一轮生效。
 
