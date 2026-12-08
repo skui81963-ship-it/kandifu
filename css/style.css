@@ -1437,6 +1437,10 @@ code {
 }
 .agent-note, .agent-files { margin: 6px 0 0; color: var(--muted); font-size: 0.88rem; }
 .agent-progress { margin: 6px 0 0; color: var(--ink); }
+/* 交给小助手的问题：完整回答收在卡片里，点开看 */
+.agent-answer { margin: 8px 0 0; }
+.agent-answer summary { cursor: pointer; color: var(--gold-deep); font-size: 0.88rem; }
+.agent-answer-body { margin-top: 6px; max-height: 50vh; overflow: auto; font-size: 0.92rem; line-height: 1.6; }
 .agent-card.running .agent-progress::before {
   content: "";
   display: inline-block;

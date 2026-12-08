@@ -804,6 +804,7 @@ async function streamReply({ intent, toolResult, skipIds = [], image } = {}) {
   const citationLabels = {};
   let answeredBy = null;
   let confirm = null;
+  let autoAsk = "";
   try {
     await StudyApi.chat({
       url: workerBase(),
@@ -863,8 +864,12 @@ async function streamReply({ intent, toolResult, skipIds = [], image } = {}) {
       // 她想让小助手动手：留下她那句话（如果有），再放一张确认卡片，等你点。
       message.content = parsed.text;
       if (!message.content) state.messages = state.messages.filter((item) => item.id !== replyId);
+      const agentId = crypto.randomUUID();
+      const askKind = confirm.kind === "ask" ? "ask" : "make";
+      // 学习 / 工作上的问题（ask）：不弹确认，她说完这句就直接交给小助手。
+      if (askKind === "ask") autoAsk = agentId;
       pushMessage({
-        id: crypto.randomUUID(),
+        id: agentId,
         role: "assistant",
         kind: "agent",
         content: "",
@@ -872,6 +877,7 @@ async function streamReply({ intent, toolResult, skipIds = [], image } = {}) {
         sources: [],
         agent: {
           status: "confirm",
+          kind: askKind,
           task: String(confirm.task || ""),
           subdir: String(confirm.subdir || ""),
           pending: confirm.pending,
@@ -892,7 +898,7 @@ async function streamReply({ intent, toolResult, skipIds = [], image } = {}) {
     if (added.memories && added.notes) toast("已记到记忆里，也整理了一条笔记");
     else if (added.memories) toast("已记到记忆里");
     else if (added.notes) toast("已整理成笔记");
-    if (confirm) setStatus("等你确认");
+    if (confirm && !autoAsk) setStatus("等你确认");
     else await refreshStatus();
   } catch (err) {
     const message = state.messages.find((item) => item.id === replyId);
@@ -915,6 +921,13 @@ async function streamReply({ intent, toolResult, skipIds = [], image } = {}) {
     sending = false;
     document.getElementById("send").disabled = false;
   }
+  if (autoAsk) await answerAgent(autoAsk, true);
+}
+
+// 交给小助手的文字。ask（学习 / 工作上的问题）前面加一句说明：只回答，不动文件。
+const ASK_PREFIX = "请直接回答下面这个问题，用简体中文，讲清楚思路和答案。只回答问题，不要新建、修改或删除文件，也不要运行会改动电脑的命令。\n\n问题：";
+function agentTaskText(card) {
+  return card.kind === "ask" ? ASK_PREFIX + card.task : card.task;
 }
 
 function bridgeBase() {
@@ -944,7 +957,7 @@ async function answerAgent(id, accepted) {
     sending = true;
     document.getElementById("send").disabled = true;
     card.status = "running";
-    card.progress = "正在让小助手做事…";
+    card.progress = card.kind === "ask" ? "正在把问题交给小助手…" : "正在让小助手做事…";
     persist();
     renderChat();
     setStatus("小助手在干活");
@@ -957,8 +970,9 @@ async function answerAgent(id, accepted) {
     }
     result = await runAgentJob(card, () => updateAgentCard(id), localToken);
     card.status = result.status === "done" ? "done" : "failed";
-    card.progress = result.status === "done" ? "小助手做完了" : result.error || "没做成";
+    card.progress = result.status === "done" ? (card.kind === "ask" ? "小助手回答了" : "小助手做完了") : result.error || "没做成";
     card.files = (result.files && result.files.created) || [];
+    if (card.kind === "ask") card.answer = String(result.answer || "").slice(0, 6000);
     persist();
     renderChat();
     sending = false;
@@ -971,7 +985,7 @@ async function runAgentJob(card, onProgress, knownToken) {
   const base = bridgeBase();
   try {
     const token = knownToken || (await StudyApi.bridgeToken(base));
-    const started = await StudyApi.bridgeStart(base, token, card.task, card.subdir);
+    const started = await StudyApi.bridgeStart(base, token, agentTaskText(card), card.subdir);
     for (;;) {
       await sleepMs(1500);
       const job = await StudyApi.bridgeJob(base, token, started.jobId);
@@ -1010,7 +1024,10 @@ function agentNode(message) {
   box.className = "agent-card " + card.status;
   const title = document.createElement("div");
   title.className = "agent-title";
-  title.textContent = card.status === "confirm" ? "要让小助手在电脑上做这件事吗？" : "交给小助手的事";
+  const isAsk = card.kind === "ask";
+  // ask 不用确认：就算还停在 confirm（马上就会发出去），也不画确认按钮。
+  const needsConfirm = card.status === "confirm" && !isAsk;
+  title.textContent = isAsk ? "交给小助手的问题" : needsConfirm ? "要让小助手在电脑上做这件事吗？" : "交给小助手的事";
   box.appendChild(title);
   const task = document.createElement("p");
   task.className = "agent-task";
@@ -1020,8 +1037,8 @@ function agentNode(message) {
   note.className = "agent-note";
   note.textContent =
     "点确认后，小助手可以在任务文件夹" + (card.subdir ? "里的「" + card.subdir + "」" : "") + "里新建、修改文件和运行命令。";
-  if (card.status === "confirm") box.appendChild(note);
-  if (card.status === "confirm") {
+  if (needsConfirm) box.appendChild(note);
+  if (needsConfirm) {
     const row = document.createElement("div");
     row.className = "agent-actions";
     const no = document.createElement("button");
@@ -1039,9 +1056,25 @@ function agentNode(message) {
   } else {
     const progress = document.createElement("p");
     progress.className = "agent-progress";
-    const labels = { declined: "已取消，没有动你的电脑", running: card.progress || "正在让小助手做事…" };
+    const labels = {
+      declined: isAsk ? "已取消" : "已取消，没有动你的电脑",
+      running: card.progress || "正在让小助手做事…",
+      confirm: "正在把问题交给小助手…",
+    };
     progress.textContent = labels[card.status] || card.progress || "";
     box.appendChild(progress);
+    // ask：小助手的完整回答收在卡片里，点开看；她在下一条里只讲要点。
+    if (isAsk && card.answer) {
+      const more = document.createElement("details");
+      more.className = "agent-answer";
+      const summary = document.createElement("summary");
+      summary.textContent = "小助手的完整回答";
+      const body = document.createElement("div");
+      body.className = "agent-answer-body";
+      body.innerHTML = renderRich(card.answer);
+      more.append(summary, body);
+      box.appendChild(more);
+    }
     // 已经传回手机的文件有自己的下载区（agent-remote.js）；没传回来的，只列出电脑上的新文件名。
     if (card.files && card.files.length && !(card.outputs && card.outputs.length)) {
       const files = document.createElement("p");

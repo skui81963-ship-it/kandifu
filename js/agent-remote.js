@@ -38,7 +38,7 @@
     setStatus("发给家里电脑");
     var job;
     try {
-      job = await StudyApi.agentJobCreate(workerBase(), accessCode(), card.task, card.subdir);
+      job = await StudyApi.agentJobCreate(workerBase(), accessCode(), agentTaskText(card), card.subdir);
     } catch (err) {
       card.status = "failed";
       card.progress = "没发出去：" + err.message;
@@ -46,6 +46,23 @@
       return reply(card, { status: "failed", error: err.message, code: err.code || "", via: "remote" });
     }
     card.remote = { jobId: job.id, queuedAt: Date.now(), offlineSaid: false };
+    // 学习 / 工作上的问题：家里电脑不在线就马上说一声（不用干等两分钟），问题照样排着。
+    if (card.kind === "ask" && !job.bridgeOnline) {
+      card.remote.offlineSaid = true;
+      card.status = "waiting";
+      card.progress = "家里电脑上的小助手现在没开。问题先排着，电脑开了会自动处理；不想等了可以取消。";
+      redraw(id, true);
+      setStatus("等家里电脑");
+      reply(card, {
+        status: "queued_offline",
+        note: "家里电脑（小助手桥 / Cherry）现在不在线。问题留在队列里，电脑开了会自动处理；用户也可以在卡片上取消。",
+        bridgeOnline: false,
+        waitedMinutes: 0,
+        via: "remote",
+      });
+      watch(id);
+      return;
+    }
     card.progress = job.bridgeOnline
       ? "已经发给家里的电脑，等它来取…"
       : "已经放进队列。家里电脑这会儿好像不在线，开机后会自动做。";
@@ -59,8 +76,9 @@
     if (!card || !OPEN[card.status]) return;
     card.status = result.status === "done" ? "done" : result.status === "declined" ? "declined" : "failed";
     card.progress =
-      result.status === "done" ? "家里电脑上的小助手做完了" : result.status === "declined" ? "" : result.error || "没做成";
+      result.status === "done" ? (card.kind === "ask" ? "家里电脑上的小助手回答了" : "家里电脑上的小助手做完了") : result.status === "declined" ? "" : result.error || "没做成";
     card.files = (result.files && result.files.created) || [];
+    if (card.kind === "ask" && result.status === "done") card.answer = String(result.answer || "").slice(0, 6000);
     // 传回手机的文件：卡片上显示下载按钮。给她（模型）的结果里只放文件名，不放下载用的编号。
     card.outputs = Array.isArray(result.outputs) ? result.outputs : [];
     card.uploadNote = result.uploadNote || "";
@@ -338,6 +356,13 @@
     });
     state.messages.forEach(function (message) {
       var card = message.kind === "agent" && message.agent;
+      // 问题还没发出去页面就关了（ask 不会停在确认框上等人点）。
+      if (card && card.kind === "ask" && (card.status === "confirm" || (card.status === "running" && !card.remote))) {
+        card.status = "failed";
+        card.progress = "页面刷新了，问题没发出去。再问她一次吧。";
+        changed = true;
+        return;
+      }
       if (!card || !OPEN[card.status]) return;
       if (card.remote && card.remote.jobId) watch(message.id);
       else {
