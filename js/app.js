@@ -183,23 +183,6 @@ function isDesktop() {
   return desktopQuery.matches;
 }
 
-// ---------- 手机：计划表抽屉 ----------
-function setSheet(open, options) {
-  const app = document.querySelector(".app");
-  const button = document.getElementById("plan-mobile");
-  const widget = document.getElementById("plan-widget");
-  const next = open && !isDesktop();
-  const was = app.classList.contains("sheet-open");
-  app.classList.toggle("sheet-open", next);
-  button.setAttribute("aria-expanded", String(next));
-  if (next && !was) {
-    void widget.offsetWidth;
-    widget.focus({ preventScroll: true });
-  } else if (!next && was && !(options && options.restoreFocus === false)) {
-    button.focus({ preventScroll: true });
-  }
-}
-
 // ---------- 手机：软键盘 ----------
 // 只在键盘盖在页面上（innerHeight - visualViewport.height > 80）时写 --kb。
 // iOS 若用 resizes-content，视口已经变矮，差接近 0，这时 --kb 必须保持 0，避免和变矮的视口叠两次。
@@ -422,7 +405,7 @@ function bindDock() {
 }
 
 // 手机：四个页面轮流显示，一次只显示一个。
-// 电脑：聊天一直在；设置、记忆和笔记是浮在上面的玻璃面板；学习计划在右上角。
+// 电脑：聊天一直在；设置、记忆和笔记是浮在上面的玻璃面板。
 function restoreRecordNodes() {
   const memoryPage = document.getElementById("page-memory");
   const notesPanel = document.getElementById("panel-notes");
@@ -493,7 +476,6 @@ function showPage(name) {
   currentPage = name;
   // 手机版靠这个标记决定要不要显示立绘和顶栏（只有聊天页显示）。
   document.querySelector(".app").dataset.page = name;
-  if (name !== "chat") setSheet(false, { restoreFocus: false });
   if (name !== "chat" && dock.hidden) setCardHidden(false, { instant: true });
   if (name !== "records") restoreRecordNodes();
   for (const page of pages) {
@@ -1109,112 +1091,6 @@ function agentNode(message) {
   return wrap;
 }
 
-function addPlan(scope, text) {
-  const clean = text.trim();
-  if (!clean) return false;
-  state.plans.push({
-    id: crypto.randomUUID(),
-    scope: scope === "weekly" ? "weekly" : "daily",
-    text: clean,
-    done: false,
-    date: todayStr(),
-    createdAt: Date.now(),
-  });
-  persist();
-  renderPlans();
-  return true;
-}
-
-function setPlanDone(id, done) {
-  const plan = state.plans.find((item) => item.id === id);
-  if (!plan) return;
-  plan.done = done;
-  persist();
-  renderPlans();
-}
-
-function deletePlan(id) {
-  state.plans = state.plans.filter((plan) => plan.id !== id);
-  persist();
-  renderPlans();
-}
-
-function clearDonePlans() {
-  state.plans = state.plans.filter((plan) => !plan.done);
-  persist();
-  renderPlans();
-}
-
-// 电脑版右上角的小计划表。和手机的「学习」页用的是同一份 state.plans。
-function renderPlanMini() {
-  const list = document.getElementById("plan-mini");
-  list.replaceChildren();
-  const today = todayStr();
-  const open = state.plans.filter((plan) => !plan.done).length;
-  document.getElementById("plan-count").textContent = state.plans.length ? `${open} 项没做` : "";
-  if (!state.plans.length) {
-    const empty = document.createElement("li");
-    empty.className = "plan-empty";
-    empty.textContent = "还没有计划。先定一件今天能做完的小事。";
-    list.appendChild(empty);
-    return;
-  }
-  for (const plan of state.plans) {
-    const item = document.createElement("li");
-    item.className = "plan-item" + (plan.done ? " done" : "");
-    item.dataset.id = plan.id;
-    const label = plan.scope === "weekly" ? "本周" : plan.date === today ? "今天" : plan.date;
-    item.innerHTML = `
-      <label>
-        <input type="checkbox" ${plan.done ? "checked" : ""} aria-label="完成" />
-        <span class="plan-text"><em>${escapeHtml(label)}</em>${escapeHtml(plan.text)}</span>
-      </label>
-      <button type="button" class="plan-del" data-action="delete-plan" aria-label="删除这一条">×</button>`;
-    list.appendChild(item);
-  }
-  if (state.plans.some((plan) => plan.done)) {
-    const clear = document.createElement("li");
-    clear.className = "plan-clear";
-    clear.innerHTML = '<button type="button" class="linkish" data-action="clear-done">清掉已完成的</button>';
-    list.appendChild(clear);
-  }
-}
-
-function renderPlans() {
-  renderPlanMini();
-  const box = document.getElementById("plan-list");
-  box.replaceChildren();
-  if (!state.plans.length) {
-    box.innerHTML = '<p class="empty">计划还是空的。先定一件今天能做完的小事。</p>';
-    return;
-  }
-  const today = todayStr();
-  for (const plan of state.plans) {
-    const card = document.createElement("article");
-    card.className = "card" + (plan.done ? " done" : "");
-    card.dataset.id = plan.id;
-    const label = plan.scope === "weekly" ? "本周" : plan.date === today ? "今天" : plan.date;
-    card.innerHTML = `
-      <div class="plan-line">
-        <input type="checkbox" ${plan.done ? "checked" : ""} aria-label="完成" />
-        <div>
-          <span class="tag">${escapeHtml(label)}</span>
-          <p>${escapeHtml(plan.text)}</p>
-        </div>
-      </div>
-      <div class="actions"><button type="button" data-action="delete-plan">删除</button></div>`;
-    box.appendChild(card);
-  }
-  if (state.plans.some((plan) => plan.done)) {
-    const clear = document.createElement("button");
-    clear.type = "button";
-    clear.className = "linkish";
-    clear.dataset.action = "clear-done";
-    clear.textContent = "清掉已完成的";
-    box.appendChild(clear);
-  }
-}
-
 function renderCheckins() {
   const box = document.getElementById("checkin-list");
   box.replaceChildren();
@@ -1309,7 +1185,6 @@ function showStudy(tab) {
     button.classList.toggle("active", button.dataset.study === tab);
   });
   document.getElementById("panel-focus").hidden = tab !== "focus";
-  document.getElementById("panel-plan").hidden = tab !== "plan";
   document.getElementById("panel-checkin").hidden = tab !== "checkin";
   document.getElementById("panel-notes").hidden = tab !== "notes";
 }
@@ -1631,58 +1506,6 @@ function bind() {
     if (button) showStudy(button.dataset.study);
   });
 
-  document.getElementById("plan-form").addEventListener("submit", (event) => {
-    event.preventDefault();
-    const text = document.getElementById("plan-text").value.trim();
-    if (!text) return;
-    addPlan(document.getElementById("plan-scope").value, text);
-    document.getElementById("plan-text").value = "";
-  });
-
-  document.getElementById("plan-list").addEventListener("change", (event) => {
-    if (event.target.type !== "checkbox") return;
-    const id = event.target.closest("[data-id]").dataset.id;
-    setPlanDone(id, event.target.checked);
-  });
-
-  document.getElementById("plan-list").addEventListener("click", (event) => {
-    const button = event.target.closest("button");
-    if (!button) return;
-    if (button.dataset.action === "clear-done") {
-      clearDonePlans();
-      return;
-    }
-    if (button.dataset.action === "delete-plan") {
-      deletePlan(button.closest("[data-id]").dataset.id);
-    }
-  });
-
-  // 电脑版：右上角计划表、设置齿轮。
-  const mini = document.getElementById("plan-mini");
-  mini.addEventListener("change", (event) => {
-    if (event.target.type !== "checkbox") return;
-    setPlanDone(event.target.closest("[data-id]").dataset.id, event.target.checked);
-  });
-  mini.addEventListener("click", (event) => {
-    const button = event.target.closest("button");
-    if (!button) return;
-    if (button.dataset.action === "clear-done") clearDonePlans();
-    else if (button.dataset.action === "delete-plan") deletePlan(button.closest("[data-id]").dataset.id);
-  });
-  document.getElementById("plan-mini-form").addEventListener("submit", (event) => {
-    event.preventDefault();
-    const input = document.getElementById("plan-mini-text");
-    if (addPlan(document.getElementById("plan-mini-scope").value, input.value)) input.value = "";
-  });
-  document.getElementById("plan-toggle").addEventListener("click", (event) => {
-    if (!isDesktop()) {
-      setSheet(false);
-      return;
-    }
-    const widget = document.getElementById("plan-widget");
-    const folded = widget.classList.toggle("folded");
-    event.currentTarget.setAttribute("aria-expanded", String(!folded));
-  });
   document.getElementById("gear").addEventListener("click", () => {
     editing = null;
     showPage(currentPage === "settings" ? "chat" : "settings");
@@ -1708,15 +1531,6 @@ function bind() {
   });
   document.getElementById("settings-close").addEventListener("click", () => showPage("chat"));
   document.getElementById("records-close").addEventListener("click", () => showPage("chat"));
-  document.getElementById("plan-mobile").addEventListener("click", () => {
-    setSheet(!document.querySelector(".app").classList.contains("sheet-open"));
-  });
-  document.getElementById("sheet-backdrop").addEventListener("click", () => setSheet(false));
-  document.getElementById("plan-open-study").addEventListener("click", () => {
-    setSheet(false, { restoreFocus: false });
-    editing = null;
-    showPage("study");
-  });
   window.addEventListener("resize", fitAppHeight);
   window.addEventListener("orientationchange", fitAppHeight);
   window.addEventListener("pageshow", fitAppHeight);
@@ -1732,17 +1546,12 @@ function bind() {
     setTimeout(() => scrollMessages(true), 300);
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !isDesktop() && document.querySelector(".app").classList.contains("sheet-open")) {
-      setSheet(false);
-      return;
-    }
     if (event.key === "Escape" && isDesktop() && (currentPage === "settings" || currentPage === "records")) {
       showPage("chat");
     }
   });
   // 拖动窗口宽度跨过 900px 时，重新摆一次页面。
   desktopQuery.addEventListener("change", () => {
-    setSheet(false, { restoreFocus: false });
     setCardHidden(false, { instant: true });
     fitAppHeight();
     updateKeyboard();
@@ -1957,7 +1766,7 @@ function bind() {
       toast("现在本来就没有角色卡");
       return;
     }
-    const ok = confirm("只删除这台浏览器里的角色卡。聊天、计划和笔记还在。确定吗？");
+    const ok = confirm("只删除这台浏览器里的角色卡。聊天、专注记录和笔记还在。确定吗？");
     if (!ok) return;
     StudyCard.remove();
     pendingAvatar = null;
@@ -2026,6 +1835,10 @@ function bind() {
       state = StudyStore.normalize(JSON.parse(await file.text()));
       persist();
       editing = null;
+      // 备份里的专注记录：和云端那份合并（改得晚的算），不会把云端更新的记录盖掉。
+      if (window.KandifuFocus) {
+        window.KandifuFocus.sync();
+      }
       renderAll();
       toast("备份已经导入");
       refreshStatus();
@@ -2035,9 +1848,16 @@ function bind() {
   });
 
   document.getElementById("clear-data").addEventListener("click", () => {
-    const ok = confirm("这会删掉这台浏览器里的聊天、记忆、计划和笔记。角色卡和已经导出的文件不受影响。确定吗？");
+    const ok = confirm("这会删掉这台浏览器里的聊天、记忆、专注记录、打卡和笔记。角色卡和已经导出的文件不受影响。确定吗？");
     if (!ok) return;
+    const oldFocus = state.focus;
     state = StudyStore.blank();
+    // 专注记录留「已删除」记号并同步到云端，免得下次同步又从云端回来。
+    if (oldFocus) {
+      state.focus = oldFocus;
+      if (window.KandifuFocus) window.KandifuFocus.clear();
+    }
+    persist();
     ensureGreeting();
     editing = null;
     renderAll();
@@ -2356,7 +2176,6 @@ function renderAll() {
   applyCardAlpha();
   applyNavStyle();
   renderChat();
-  renderPlans();
   renderCheckins();
   renderNotes();
   renderMemory();

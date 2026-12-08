@@ -54,7 +54,6 @@
           <p id="buddy-sub">还没有角色卡，现在是中立的学习搭档</p>
         </div>
         <p id="status" class="status" aria-live="polite">准备好了</p>
-        <button id="plan-mobile" class="plan-fab" type="button" aria-label="打开计划表" aria-expanded="false" aria-controls="plan-widget" title="计划表">计</button>
         <button id="journal" class="gear journal-btn" type="button" aria-label="打开记忆和笔记" aria-expanded="false" aria-controls="page-records" title="记忆与笔记">记</button>
         <button id="gear" class="gear" type="button" aria-label="打开设置" aria-expanded="false" aria-controls="page-settings" title="设置">⚙</button>
       </header>
@@ -67,26 +66,6 @@
         <button id="focus-pill-end" type="button">结束</button>
       </div>
 
-      <!-- 计划表。电脑版固定在右上角；手机版平时收起，点顶栏的「计」从底部滑出来（和「学习」页是同一份计划）。 -->
-      <div id="sheet-backdrop" class="sheet-backdrop" aria-hidden="true"></div>
-      <aside id="plan-widget" class="plan-widget" aria-label="计划表" tabindex="-1">
-        <button id="plan-toggle" class="plan-head" type="button" aria-expanded="true">
-          <span>计划表</span>
-          <span id="plan-count" class="plan-count"></span>
-        </button>
-        <div id="plan-body" class="plan-body">
-          <ul id="plan-mini" class="plan-mini"></ul>
-          <form id="plan-mini-form" class="plan-mini-form">
-            <select id="plan-mini-scope" aria-label="每天还是每周">
-              <option value="daily">今天</option>
-              <option value="weekly">本周</option>
-            </select>
-            <input id="plan-mini-text" maxlength="120" placeholder="加一条…" required />
-            <button class="btn" type="submit" aria-label="加入计划">＋</button>
-          </form>
-          <button id="plan-open-study" class="btn ghost sheet-only" type="button">打开学习页</button>
-        </div>
-      </aside>
       <svg class="meander" viewBox="0 0 120 12" preserveAspectRatio="none" aria-hidden="true">
         <path
           d="M0 6 H8 V2 H16 V10 H24 V2 H32 V10 H40 V6 H48 V2 H56 V10 H64 V2 H72 V10 H80 V6 H88 V2 H96 V10 H104 V2 H112 V10 H120"
@@ -122,11 +101,10 @@
         <section id="page-study" class="page" hidden>
           <div class="page-intro">
             <h2>学习</h2>
-            <p>学习专注、计划、打卡和笔记都在这里。</p>
+            <p>学习专注、打卡和笔记都在这里。</p>
           </div>
           <div class="seg" role="tablist">
             <button type="button" class="active" data-study="focus">专注</button>
-            <button type="button" data-study="plan">计划</button>
             <button type="button" data-study="checkin">打卡</button>
             <button type="button" data-study="notes">笔记</button>
           </div>
@@ -155,22 +133,6 @@
                   <p class="hint">图片只存在这台浏览器里，不会上传，也不会进公开仓库。没选时专注也用平时那张立绘。</p>
                 </details>
               </div>
-            </div>
-            <div id="panel-plan" hidden>
-              <form id="plan-form" class="stack">
-                <label>
-                  加一条
-                  <span class="row">
-                    <select id="plan-scope" aria-label="每天还是每周">
-                      <option value="daily">今天</option>
-                      <option value="weekly">本周</option>
-                    </select>
-                    <input id="plan-text" maxlength="120" placeholder="例如：看完一个 HTML 例子" required />
-                  </span>
-                </label>
-                <button class="btn" type="submit">放进计划</button>
-              </form>
-              <div id="plan-list" class="list"></div>
             </div>
             <div id="panel-checkin" hidden>
               <form id="checkin-form" class="stack">
@@ -395,7 +357,7 @@
 
             <div class="stack settings-block">
               <h3>备份</h3>
-              <p class="hint">导出一个 JSON 文件，就是全部聊天、记忆、计划和笔记。换浏览器之前先导出。</p>
+              <p class="hint">导出一个 JSON 文件，就是全部聊天、记忆、专注记录、打卡和笔记。换浏览器之前先导出。</p>
               <div class="row">
                 <button class="btn" type="button" id="export-data">导出</button>
                 <label class="btn ghost file-btn">

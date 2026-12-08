@@ -75,12 +75,8 @@ button { cursor: pointer; }
 
 /* 电脑版专用的东西，手机上先藏起来。 */
 .cg-stage,
-.plan-widget,
 .gear,
 .journal-btn,
-.plan-fab,
-.sheet-backdrop,
-.sheet-only,
 .desktop-records-entry,
 .close-btn,
 .card-handle,
@@ -434,10 +430,6 @@ nav button.active {
 .provider-opt:has(input:focus-visible) { outline: 2px solid var(--gold-deep); outline-offset: 2px; }
 .time .via { opacity: 0.85; }
 
-.plan-line { display: flex; gap: 8px; align-items: flex-start; }
-
-.plan-line input { width: auto; margin-top: 4px; }
-
 .empty {
   margin: 12px 0;
   color: var(--muted);
@@ -499,7 +491,7 @@ code {
 }
 
 /* ================= 电脑版（窗口宽度 900px 以上） =================
-   立绘铺满整个窗口，聊天框、计划表、设置都是浮在上面的玻璃。
+   立绘铺满整个窗口，聊天框、设置都是浮在上面的玻璃。
    手机版不受这一段影响。 */
 @media (min-width: 900px) {
   :root {
@@ -655,85 +647,6 @@ code {
   .messages::-webkit-scrollbar { width: 8px; }
   .messages::-webkit-scrollbar-thumb { background: rgba(120, 90, 50, 0.3); border-radius: 8px; }
 
-  /* 右上角：计划表。 */
-  .plan-widget {
-    display: block;
-    position: absolute;
-    z-index: 5;
-    top: 20px;
-    right: 28px;
-    width: min(460px, 36vw);
-    min-width: 360px;
-    border-radius: 20px;
-    background: var(--glass);
-    border: 1px solid var(--glass-line);
-    box-shadow: var(--glass-shadow);
-    -webkit-backdrop-filter: blur(20px) saturate(1.4);
-    backdrop-filter: blur(20px) saturate(1.4);
-    overflow: hidden;
-  }
-  .plan-head {
-    width: 100%;
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    padding: 10px 16px;
-    border: 0;
-    background: transparent;
-    font-family: var(--serif);
-    font-weight: 600;
-    font-size: 1.02rem;
-    text-align: left;
-  }
-  .plan-count { font-family: var(--sans); font-weight: 400; font-size: 0.8rem; color: #5b5147; }
-  .plan-body { padding: 0 12px 12px; }
-  .plan-widget.folded .plan-body { display: none; }
-  .plan-mini {
-    list-style: none;
-    margin: 0 0 8px;
-    padding: 0 2px 0 0;
-    max-height: 150px;
-    overflow-y: auto;
-  }
-  .plan-item {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 6px;
-    border-radius: 10px;
-  }
-  .plan-item:hover { background: rgba(255, 255, 255, 0.4); }
-  .plan-item label { flex: 1; display: flex; gap: 8px; align-items: flex-start; cursor: pointer; min-width: 0; }
-  .plan-item input { width: auto; margin-top: 4px; flex: none; }
-  .plan-text { font-size: 0.92rem; word-break: break-word; }
-  .plan-text em {
-    font-style: normal;
-    font-size: 0.7rem;
-    color: var(--gold-deep);
-    border: 1px solid rgba(140, 98, 57, 0.4);
-    border-radius: 999px;
-    padding: 0 6px;
-    margin-right: 6px;
-  }
-  .plan-item.done .plan-text { color: #5b5147; text-decoration: line-through; opacity: 0.8; }
-  .plan-del {
-    flex: none;
-    border: 0;
-    background: transparent;
-    color: #5b5147;
-    font-size: 1.1rem;
-    line-height: 1;
-    padding: 2px 6px;
-    opacity: 0;
-  }
-  .plan-item:hover .plan-del,
-  .plan-del:focus-visible { opacity: 1; }
-  .plan-empty,
-  .plan-clear { padding: 4px 6px; font-size: 0.85rem; color: #4d443b; }
-  .plan-mini-form { display: flex; gap: 6px; }
-  .plan-mini-form select { width: auto; padding: 6px 8px; border-radius: 12px; background: rgba(255, 255, 255, 0.7); }
-  .plan-mini-form input { flex: 1; min-width: 0; padding: 6px 10px; border-radius: 12px; background: rgba(255, 255, 255, 0.7); }
-  .plan-mini-form .btn { padding: 4px 14px; }
 
   /* 设置：默认收起。点齿轮从左边滑出一块玻璃面板，里面的表单和手机版是同一份。 */
   #page-settings {
@@ -995,15 +908,10 @@ code {
   }
   .app[data-page="chat"] .cg-backdrop.is-ph { opacity: 0.2; }
 
-
   /* ---------- 手机聊天页：顶栏整条拿掉 ----------
      名字条、连接状态、计 / 记 / ⚙ 在手机上全部不显示，顶部留空，立绘一直铺到屏幕最上沿。
-     只用 display:none 藏起来，元素还在页面里（电脑版要用，app.js 也还会读写它们，所以不会报错）。
-     计划表抽屉和它的遮罩跟着一起藏：手机上没有入口了，计划在「学习」页看。 */
-  .app .app-header,
-  .app .plan-widget,
-  .app .sheet-backdrop { display: none !important; }
-
+     只用 display:none 藏起来，元素还在页面里（电脑版要用，app.js 也还会读写它们，所以不会报错）。 */
+  .app .app-header { display: none !important; }
 
   /* ---------- 对话卡片：毛玻璃，可以整块藏起来 ----------
      上半屏是立绘（46%，和现在一样），下半屏是对话卡片 + 底栏，它们浮在整屏的模糊底上。
@@ -1225,136 +1133,6 @@ code {
     font-size: 14px;
   }
 
-  /* ---------- 计划表：从底部滑出的抽屉（电脑版仍在右上角） ---------- */
-  .sheet-backdrop {
-    display: block;
-    position: fixed;
-    inset: 0;
-    z-index: 35;
-    background: rgba(40, 30, 20, 0.38);
-    opacity: 0;
-    visibility: hidden;
-    transition: opacity 0.28s ease, visibility 0s linear 0.28s;
-  }
-  .app.sheet-open .sheet-backdrop {
-    opacity: 1;
-    visibility: visible;
-    transition: opacity 0.28s ease, visibility 0s;
-  }
-  .plan-widget {
-    display: flex;
-    flex-direction: column;
-    position: fixed;
-    z-index: 40;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 56dvh;
-    max-height: calc(100dvh - var(--sat) - 24px);
-    padding: 0 var(--sar) var(--sab) var(--sal);
-    border-radius: 24px 24px 0 0;
-    background: #fffdf8;
-    box-shadow: 0 -10px 40px rgba(60, 40, 20, 0.28);
-    transform: translateY(100%);
-    visibility: hidden;
-    transition: transform 0.28s ease, visibility 0s linear 0.28s;
-    outline: none;
-  }
-  .app.sheet-open .plan-widget {
-    transform: none;
-    visibility: visible;
-    transition: transform 0.28s ease, visibility 0s;
-  }
-  .plan-head {
-    flex: none;
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    width: 100%;
-    padding: 22px 20px 8px;
-    border: 0;
-    background: transparent;
-    font-family: var(--serif);
-    font-weight: 600;
-    font-size: 1.05rem;
-    text-align: left;
-    position: relative;
-  }
-  .plan-head::before {
-    content: "";
-    position: absolute;
-    left: 50%;
-    top: 9px;
-    width: 36px;
-    height: 4px;
-    margin-left: -18px;
-    border-radius: 2px;
-    background: rgba(140, 98, 57, 0.32);
-  }
-  .plan-count { font-family: var(--sans); font-weight: 400; font-size: 0.8rem; color: var(--muted); }
-  .plan-body,
-  .plan-widget.folded .plan-body {
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-    min-height: 0;
-    padding: 0 14px 14px;
-  }
-  .plan-mini {
-    flex: 1;
-    min-height: 0;
-    margin: 0 0 8px;
-    padding: 0;
-    list-style: none;
-    overflow-y: auto;
-  }
-  .plan-item {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    min-height: 44px;
-    padding: 0 0 0 4px;
-    border-radius: 12px;
-  }
-  .plan-item label {
-    flex: 1;
-    min-width: 0;
-    min-height: 44px;
-    display: flex;
-    gap: 10px;
-    align-items: center;
-  }
-  .plan-item input { width: 22px; height: 22px; flex: none; margin: 0; padding: 0; }
-  .plan-text { font-size: 15px; word-break: break-word; }
-  .plan-text em {
-    font-style: normal;
-    font-size: 11px;
-    color: var(--gold-deep);
-    border: 1px solid rgba(140, 98, 57, 0.4);
-    border-radius: 999px;
-    padding: 0 6px;
-    margin-right: 6px;
-  }
-  .plan-item.done .plan-text { color: var(--muted); text-decoration: line-through; }
-  .plan-del {
-    flex: none;
-    width: 44px;
-    height: 44px;
-    border: 0;
-    background: transparent;
-    color: var(--muted);
-    font-size: 1.3rem;
-    line-height: 1;
-    padding: 0;
-  }
-  .plan-empty,
-  .plan-clear { padding: 8px 4px; font-size: 14px; color: var(--muted); list-style: none; }
-  .plan-clear .linkish { min-height: 44px; padding: 0 4px; font-size: 14px; }
-  .plan-mini-form { flex: none; display: flex; gap: 8px; }
-  .plan-mini-form select { width: auto; flex: none; height: 44px; border-radius: 22px; padding: 0 12px; }
-  .plan-mini-form input { flex: 1; min-width: 0; height: 44px; border-radius: 22px; padding: 0 14px; }
-  .plan-mini-form .btn { flex: none; width: 44px; height: 44px; padding: 0; font-size: 1.2rem; }
-  .sheet-only { display: inline-flex; align-items: center; justify-content: center; flex: none; height: 44px; margin-top: 8px; }
 
   /* 学习 / 记忆 / 设置：滚动到底时，最后一张卡片完整停在底栏上方 */
   .app #page-study,
@@ -1371,7 +1149,6 @@ code {
       min-height: calc(max(8px, var(--sat)) + 36px + 18px);
     }
     nav button { height: 40px; }
-    .plan-widget { height: 72dvh; max-height: calc(100dvh - var(--sat) - 8px); }
 
     .app #page-study,
     .app #page-memory,
@@ -1385,8 +1162,6 @@ code {
 
 @media (max-width: 899px) and (prefers-reduced-motion: reduce) {
   .app[data-page="chat"] .cg-stage,
-  .sheet-backdrop,
-  .plan-widget,
   .app.dock-anim[data-page="chat"] #page-chat,
   .app.dock-anim[data-page="chat"] nav { transition: none; }
 }
@@ -1498,9 +1273,10 @@ code {
 .focus-pill {
   position: fixed;
   z-index: 40;
-  top: calc(var(--sat, 0px) + 10px);
-  left: 50%;
-  transform: translateX(-50%);
+  /* 右上角（用户要求）：手机上贴右侧，顶部让开状态栏 / 刘海（--sat），右侧让开横屏时的安全区（--sar）。 */
+  top: calc(max(var(--sat, 0px), 8px) + 6px);
+  right: calc(var(--sar, 0px) + 12px);
+  left: auto;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -1527,6 +1303,14 @@ code {
   background: var(--gold-deep);
   color: #fff;
   font-size: 13px;
+}
+
+/* 电脑版：右上角的计划表已经删掉，专注计时条就放在屏幕右上角，和左边名字条一样离边上 28px、离顶 20px。 */
+@media (min-width: 900px) {
+  .focus-pill {
+    top: 20px;
+    right: 28px;
+  }
 }
 
 /* 聊天里「开始 / 结束学习专注」的小字条 */
@@ -1568,4 +1352,4 @@ code {
 .focus-cg .card-preview { display: block; margin: 10px 0; }
 .focus-cg .row { flex-wrap: wrap; gap: 8px; }
 /* 学习页多了「专注」，一行放四个 */
-#page-study .seg { grid-template-columns: repeat(4, 1fr); }
+#page-study .seg { grid-template-columns: repeat(3, 1fr); }
