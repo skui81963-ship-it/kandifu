@@ -23,6 +23,12 @@
 # 建表：npx wrangler d1 migrations apply kandifu-db --remote（worker/migrations/0004_agent_files.sql）
 # 教程见 docs/r2-setup-guide.md。
 
+# Gemini（worker/src/gemini.js）：设置里可以在 Grok 和 Gemini 之间切换。钥匙只放 Secret：
+#   npx wrangler secret put GEMINI_API_KEY
+# 没放钥匙时，选了 Gemini 会提示「还没有钥匙」，Grok 照常。教程见 docs/gemini-key-guide.md。
+# 可选的变量（都不是秘密）：GEMINI_MODEL（默认 gemini-4-hydrogen）、GEMINI_THINKING（默认 low，写 off 就不发这一项）、
+# GEMINI_SEARCH（写 off 就不带 Google 联网搜索；免费档本来也没有，后端会自动退回不联网）。
+
 # 后端名字。部署后网址是 https://kandifu-worker.你的子域名.workers.dev
 name = "kandifu-worker"
 main = "src/index.js"
@@ -34,6 +40,9 @@ compatibility_date = "2025-04-01"
 XAI_MODEL = "grok-4.7"
 # low 让聊天更快。想让讲解更慢、更仔细，可以改成 medium。
 XAI_REASONING = "low"
+# Gemini 的模型。2026-12 的官方文档：gemini-4-hydrogen（快、便宜、有免费额度）、gemini-4-neon（更强）、gemini-4-carbon（最强，贵）。
+# 默认不用写；想换更聪明的，取消下面这行的注释，改成 gemini-4-neon，再 deploy。
+# GEMINI_MODEL = "gemini-4-hydrogen"
 # 允许哪些网页来调用这个后端（逗号隔开，结尾不要加斜杠）。
 # 现在只写了自己电脑上的地址。部署 Pages 以后，把它的网址加在后面，例如：
 #   "http://127.0.0.1:5500,http://localhost:5500,https://你的项目名.pages.dev"
@@ -69,3 +78,11 @@ crons = ["* * * * *"]
 [[r2_buckets]]
 binding = "FILES"
 bucket_name = "kandifu-files"
+
+# ---- 只有 Gemini 报「User location is not supported」时才需要打开 ----
+# Gemini 不服务香港和中国大陆。Worker 默认跑在离访问者最近的机房，如果恰好是香港机房，Google 会拒绝。
+# 解决办法：让整个 Worker 固定在靠近美国 Google 机房的地方。取消下面两行的注释，再 npx wrangler deploy。
+# 注意：这会让整个后端（包括 Grok、数据库）都改在美国运行，每次请求多一点点延迟；也有人反映它不是百分之百有效，
+# 到时候告诉我，再换成「专门出国的小中转」那种更稳的做法。
+# [placement]
+# region = "gcp:us-central1"
