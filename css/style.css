@@ -898,11 +898,11 @@ code {
   }
   .cg-stage .cg-bg.is-ph { opacity: 0.2; }
 
-  /* ---------- 手机聊天页：整屏的底图（对话框后面能看到的东西）----------
-     和 .cg-bg 同一张图，铺满整屏，排在 .cg-stage 前面，所以压在立绘和卡片的下面；立绘区本身（大小、位置、裁切）完全不动。
-     · 对话框展开时：这一层是清楚的（不预先模糊），对话框那块毛玻璃（#card-glass 的 backdrop-filter）负责把它糊掉，
-       所以透过对话框能隐约看到立绘；立绘本身保持清楚。
-     · 对话框藏起来时：这一层自己变成模糊底（blur 36px、不透明度 0.45），下半屏露出来的就是它。 */
+  /* ---------- 手机聊天页：整屏的立绘（对话框藏起来以后看到的就是它）----------
+     和 .cg 同一张图，铺满整屏、清楚、不模糊，排在 .cg-stage 前面（压在它下面）。
+     · 对话框展开时：上半屏被 .cg-stage 的立绘盖着，下半屏被对话框盖着，所以看不到它；立绘区本身（大小、位置、裁切）完全不动。
+     · 对话框藏起来时：.cg-stage 淡出，这一整屏清楚的立绘露出来，从上到下，没有硬边、没有模糊。
+     对话框那块毛玻璃用的是另一张糊过的同一张图（#card-gfrost），见下面 .card-glass。 */
   .app[data-page="chat"] .cg-backdrop {
     display: block;
     position: absolute;
@@ -912,25 +912,21 @@ code {
     z-index: 0;
     object-fit: cover;
     object-position: center 4%;
-    filter: blur(0px) saturate(1.1);
-    opacity: 0.95;
+    opacity: 1;
     pointer-events: none;
-    transition: filter 0.28s ease, opacity 0.28s ease;
   }
-  .app[data-page="chat"].card-hidden .cg-backdrop {
-    filter: blur(36px) saturate(1.1);
-    opacity: 0.45;
-  }
-  /* 没有角色卡（占位图）：两种状态都是淡淡的模糊底，和以前一样 */
-  .app[data-page="chat"] .cg-backdrop.is-ph,
-  .app[data-page="chat"].card-hidden .cg-backdrop.is-ph {
+  /* 没有角色卡（占位图）：只是淡淡的模糊底，和以前一样 */
+  .app[data-page="chat"] .cg-backdrop.is-ph {
     filter: blur(36px) saturate(1.1);
     opacity: 0.2;
   }
-  /* 视口比屏幕矮（主屏幕 App）：最后 120px 淡成奶油色，和视口下面那条系统填的纯色接上，不留硬边 */
-  .app.short-vp[data-page="chat"] .cg-backdrop {
-    -webkit-mask-image: linear-gradient(#000 calc(100% - 160px), transparent calc(100% - 40px));
-    mask-image: linear-gradient(#000 calc(100% - 160px), transparent calc(100% - 40px));
+  /* 对话框藏起来：.cg-stage（上半屏那张裁过的立绘）淡出，整屏立绘露出来 */
+  .app[data-page="chat"] .cg-stage { transition: flex-basis 0.25s ease, opacity 0.28s ease; }
+  .app[data-page="chat"].card-hidden .cg-stage:not(.is-placeholder) { opacity: 0; }
+  /* 视口比屏幕矮（主屏幕 App）：最后 56px 淡成奶油色，和视口下面那条系统填的纯色接上，不留硬边 */
+  .app.short-vp[data-page="chat"] .cg-backdrop:not(.is-ph) {
+    -webkit-mask-image: linear-gradient(#000 calc(100% - 96px), transparent calc(100% - 40px));
+    mask-image: linear-gradient(#000 calc(100% - 96px), transparent calc(100% - 40px));
   }
 
   /* ---------- 手机聊天页：顶栏整条拿掉 ----------
@@ -958,25 +954,47 @@ code {
     overflow: visible;           /* 把手的点按区域要伸出卡片上沿 */
     transform: translateY(var(--dock-y, 0px));
   }
-  /* 对话框的毛玻璃板：一块真元素（#card-glass，在 main 里、#page-chat 前面），和 #page-chat 同样大、同样滑。
-     它不在被 transform 的 #page-chat 里面，也不是伪元素，iOS 的 backdrop-filter 才稳定生效。
-     背景是半透明奶油色（透明度 = 设置里的「对话框透明度」）+ 模糊：后面的整屏底图透过来，被糊成一团。 */
+  /* 对话框的毛玻璃板（#card-glass，在 main 里、#page-chat 前面，和 #page-chat 同样大、同样滑）。
+     不用 backdrop-filter：iPhone 主屏幕 App 里它经常什么也糊不到（只剩一层奶油色，看着像实心）。
+     改成「自己带一张糊过的立绘」：板里放一张和整屏立绘同一张图的模糊版（#card-gfrost），按整屏的位置对齐，
+     板本身 overflow:hidden + 圆角，所以只露出板那一块；板往下滑时，里面的图反方向滑同样多（transform 相反、时长一样），
+     图相对屏幕不动，就像隔着一块磨砂玻璃看后面的立绘。
+     上面再盖一层半透明奶油色（::after，透明度 = 设置里的「对话框透明度」，默认 60%），立绘隐约透出来，气泡还是看得清。
+     --sheet-base 由 app.js 写：对话框板的上沿离屏幕顶的距离（展开时）。 */
   .app[data-page="chat"] .card-glass {
     display: block;
     position: absolute;
     inset: 0;
     z-index: 0;
+    overflow: hidden;
+    isolation: isolate;
     border-radius: 24px 24px 0 0;
-    background: rgba(255, 252, 247, var(--card-alpha, 0.6));
-    -webkit-backdrop-filter: blur(18px) saturate(1.2);
-    backdrop-filter: blur(18px) saturate(1.2);
-    box-shadow: 0 -6px 22px rgba(60, 40, 20, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+    box-shadow: 0 -6px 22px rgba(60, 40, 20, 0.14);
     pointer-events: none;
     transform: translateY(var(--dock-y, 0px));
   }
-  /* 不支持 backdrop-filter 的旧系统：没有模糊，就把底色垫实一些，保证字看得清 */
-  @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
-    .app[data-page="chat"] .card-glass { background: rgba(255, 252, 247, calc(0.8 + 0.2 * var(--card-alpha, 0.6))); }
+  .card-glass .cg-frost {
+    position: absolute;
+    z-index: 0;
+    left: -40px;
+    width: calc(100% + 80px);
+    top: calc(-1 * var(--sheet-base, 0px) - 40px);
+    height: calc(var(--app-h, 100vh) + 80px);
+    object-fit: cover;
+    object-position: center 4%;
+    filter: blur(12px) saturate(1.25);
+    pointer-events: none;
+    transform: translateY(calc(-1 * var(--dock-y, 0px)));
+  }
+  .card-glass .cg-frost.is-ph { display: none; }
+  .card-glass::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border-radius: inherit;
+    background: rgba(255, 252, 247, var(--card-alpha, 0.6));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
   }
   /* 顶上留 16px 给把手 */
   #page-chat::before { content: ""; flex: none; height: 16px; }
@@ -1033,6 +1051,7 @@ code {
   .app[data-page="chat"] nav { transform: translateY(var(--dock-y, 0px)); }
   .app.dock-anim[data-page="chat"] #page-chat,
   .app.dock-anim[data-page="chat"] .card-glass,
+  .app.dock-anim[data-page="chat"] .card-glass .cg-frost,
   .app.dock-anim[data-page="chat"] nav { transition: transform 0.28s ease; }
   .app.dock-dragging { -webkit-user-select: none; user-select: none; }
 
@@ -1194,6 +1213,8 @@ code {
   .app[data-page="chat"] .cg-backdrop,
   .app.dock-anim[data-page="chat"] #page-chat,
   .app.dock-anim[data-page="chat"] .card-glass,
+  .app.dock-anim[data-page="chat"] .card-glass .cg-frost,
+  .app.dock-anim[data-page="chat"] .card-glass .cg-frost,
   .app.dock-anim.card-hidden[data-page="chat"] .card-glass,
   .app.dock-anim[data-page="chat"] nav { transition: none; }
 }
