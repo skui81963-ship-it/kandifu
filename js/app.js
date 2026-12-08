@@ -245,7 +245,6 @@ function fitAppHeight() {
   const short = gap > 0 && gap <= 80;
   app.classList.toggle("short-vp", short);
   app.style.setProperty("--vp-gap", (short ? gap : 0) + "px");
-  updateSheetBase();
   refreshDock();
 }
 
@@ -313,8 +312,23 @@ function showDiag() {
     const modes = ["standalone", "fullscreen", "minimal-ui", "browser"].filter((m) => window.matchMedia("(display-mode: " + m + ")").matches);
     const handle = document.getElementById("card-handle").getBoundingClientRect();
     const html = getComputedStyle(document.documentElement).backgroundColor;
-    const frost = document.getElementById("cg-frost");
     const back = document.getElementById("cg-backdrop");
+    const glass = document.getElementById("card-glass");
+    const rootCs = getComputedStyle(document.documentElement);
+    const backCs = back ? getComputedStyle(back) : null;
+    const tint = glass ? getComputedStyle(glass).backgroundColor : "-";
+    // 对话框中间那一点上，从上到下叠着哪些元素、各自的背景色（排查是不是有不透明的东西盖在玻璃上）
+    let stack = "-";
+    try {
+      const sheetTop = glass ? glass.getBoundingClientRect().top : 0;
+      const y = Math.round((Math.max(sheetTop, 0) + nav.top) / 2);
+      stack = document.elementsFromPoint(Math.round(window.innerWidth / 2), y).slice(0, 6).map((e) => {
+        const c = getComputedStyle(e).backgroundColor;
+        return (e.id ? "#" + e.id : e.tagName.toLowerCase()) + (/^rgba\(.*, 0\)$/.test(c) || c === "transparent" ? "" : "[" + c.replace(/rgba?\(|\)/g, "") + "]");
+      }).join(" > ") + " @y" + y;
+    } catch (err) {
+      stack = "err";
+    }
     box.textContent =
       "innerH " + window.innerHeight + "  innerW " + window.innerWidth + "  outerH " + window.outerHeight + "\n" +
       "screen " + window.screen.width + "x" + window.screen.height + "  vv.h " + (vv ? Math.round(vv.height) : "-") + "  vv.top " + (vv ? Math.round(vv.offsetTop) : "-") + "\n" +
@@ -325,8 +339,9 @@ function showDiag() {
       "handle " + Math.round(handle.top) + "→" + Math.round(handle.bottom) + "  page " + (appEl.dataset.page || "-") + (appEl.classList.contains("card-hidden") ? " (藏起)" : "") + "\n" +
       "--app-h " + (appEl.style.getPropertyValue("--app-h") || "-") + "  --vp-gap " + (appEl.style.getPropertyValue("--vp-gap") || "-") + "  short-vp " + appEl.classList.contains("short-vp") + "\n" +
       "html 底色 " + html + "\n" +
-      "玻璃 --sheet-base " + (appEl.style.getPropertyValue("--sheet-base") || "-") + "  糊图 " + (frost ? (frost.complete ? frost.naturalWidth + "x" + frost.naturalHeight : "加载中") + (frost.classList.contains("is-ph") ? "(占位)" : "") : "-") +
-      "  背景图 " + (back ? (back.complete ? back.naturalWidth + "x" + back.naturalHeight : "加载中") : "-");
+      "玻璃 alpha " + (rootCs.getPropertyValue("--card-alpha").trim() || "-") + " → " + (rootCs.getPropertyValue("--card-alpha-eff").trim() || "-") + "  奶油层 " + tint + "\n" +
+      "糊图 " + (back ? (back.complete ? back.naturalWidth + "x" + back.naturalHeight : "加载中") + (back.classList.contains("is-ph") ? "(占位)" : "") + " " + (backCs ? backCs.filter + " op" + backCs.opacity + " " + Math.round(back.getBoundingClientRect().top) + "→" + Math.round(back.getBoundingClientRect().bottom) : "") : "-") + "\n" +
+      "叠层 " + stack;
   };
   tick();
   window.addEventListener("resize", tick);
@@ -347,17 +362,6 @@ function dockMax() {
   const sab = parseFloat(getComputedStyle(nav).paddingBottom) || 0;
   const gap = Math.max(sab, 8);
   return Math.max(0, Math.round(app.getBoundingClientRect().bottom - main.getBoundingClientRect().top - gap - 30));
-}
-
-// 对话框毛玻璃板（#card-glass）里那张糊过的立绘要和整屏立绘对齐，需要知道板的上沿（展开时）离 .app 顶多远。
-// main 的位置会变（键盘起来、立绘区压矮、换页），所以每次量一遍写进 --sheet-base。
-function updateSheetBase() {
-  const app = document.querySelector(".app");
-  const main = document.querySelector("main");
-  if (!app || !main || isDesktop()) return;
-  const base = Math.round(main.getBoundingClientRect().top - app.getBoundingClientRect().top);
-  const prev = app.style.getPropertyValue("--sheet-base");
-  if (prev !== base + "px") app.style.setProperty("--sheet-base", base + "px");
 }
 
 function setDock(y, animate) {
@@ -1283,8 +1287,8 @@ let cgPending = null;
 
 function cgApply(src) {
   const isPh = src === CG_PLACEHOLDER;
-  for (const id of ["cg", "cg-bg", "cg-backdrop", "cg-frost"]) {
-    if ((id === "cg-backdrop" || id === "cg-frost") && !document.getElementById(id)) continue;
+  for (const id of ["cg", "cg-bg", "cg-backdrop"]) {
+    if (id === "cg-backdrop" && !document.getElementById(id)) continue;
     const img = document.getElementById(id);
     img.src = src;
     img.classList.toggle("is-ph", isPh);
@@ -1445,6 +1449,9 @@ function readProvider() {
 function applyCardAlpha() {
   const a = Number.isFinite(state.settings.cardAlpha) ? state.settings.cardAlpha : 0.6;
   document.documentElement.style.setProperty("--card-alpha", String(a));
+  // 对话框那层奶油色真正用的不透明度：滑块 60% → 0.45（立绘明显透出来），100% → 1（完全不透明），20% → 0.15
+  const eff = a >= 0.6 ? 0.45 + ((a - 0.6) * 0.55) / 0.4 : a * 0.75;
+  document.documentElement.style.setProperty("--card-alpha-eff", String(Math.round(Math.min(1, eff) * 1000) / 1000));
 }
 
 // ---------- 手机：底栏样式（solid 不透明 / glass 毛玻璃） ----------
@@ -2283,10 +2290,6 @@ function boot() {
   refreshStatus();
   updateKeyboard();
   fitAppHeight();
-  // main 的位置一变（键盘起来、立绘区压矮、换页、转屏），毛玻璃板里那张糊过的立绘就要跟着重新对齐
-  if (typeof ResizeObserver === "function") {
-    new ResizeObserver(updateSheetBase).observe(document.querySelector("main"));
-  }
   showDiag();
 }
 
