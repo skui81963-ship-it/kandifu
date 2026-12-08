@@ -43,9 +43,10 @@ export const DELEGATE_TOOL = {
   type: "function",
   name: "delegate_to_agent",
   description:
-    "把需要在用户电脑上动手的活交给本机的小助手（一个能做 PPT、写和改文件、运行命令的 AI 助手）。" +
-    "只有当用户明确请你在他电脑上做出或处理某样东西时才用，例如做 PPT、写文档、改文件、整理文件夹、运行命令。" +
-    "聊天、讲题、查资料、解释概念都不要用。用户会先看到确认框，确认后才会执行。" +
+    "把事情交给用户电脑上的小助手（Cherry Studio 里的 AI 助手，能解题、写代码、查报错、做 PPT、写和改文件、运行命令）。" +
+    "kind=ask：用户问学习或工作上的具体问题（解题、作业、代码、报错、工作任务）时用，小助手只回答问题，不用用户确认，直接发出去。" +
+    "kind=make：用户明确请你在他电脑上做出或处理某样东西时用，例如做 PPT、写文档、改文件、整理文件夹、运行命令；用户会先看到确认框，确认后才会执行。" +
+    "闲聊、情绪和日常的话都不要用。" +
     "结果里 status 为 queued_offline 表示用户在手机上确认了，但家里电脑没开，任务在排队，电脑开了会自动做；" +
     "late 为 true 表示是之前排队的任务现在才做完。",
   parameters: {
@@ -61,6 +62,11 @@ export const DELEGATE_TOOL = {
         type: "string",
         description: "可选。工作区里的子文件夹名，例如 ppt。不要用绝对路径或 ..。",
       },
+      kind: {
+        type: "string",
+        enum: ["ask", "make"],
+        description: "ask：只回答学习或工作上的问题（不用确认）；make：在电脑上做出或改动东西（要用户确认）。不写时按 make。",
+      },
     },
     required: ["task"],
   },
@@ -75,7 +81,8 @@ function parseDelegateArgs(raw) {
   }
   const task = String(args.task || "").trim().slice(0, 4000);
   const subdir = typeof args.subdir === "string" ? args.subdir.trim().slice(0, 100) : "";
-  return { task, subdir: /^[\w\u4e00-\u9fa5 .-]*$/.test(subdir) && !subdir.includes("..") ? subdir : "" };
+  const kind = args.kind === "ask" ? "ask" : "make";
+  return { task, subdir: /^[\w\u4e00-\u9fa5 .-]*$/.test(subdir) && !subdir.includes("..") ? subdir : "", kind };
 }
 
 // 网页送回来的「小助手结果」。只接受我们自己发出去的那种工具调用。
@@ -192,14 +199,17 @@ function mockNames(payload) {
 // 演示回复。没有真钥匙时，界面仍然能走完聊天、记忆和笔记。
 // 如果请求里带了角色卡，演示回复会用卡上的名字，方便检查导入是否生效。
 const MOCK_DELEGATE = /(做|写|生成).{0,12}(PPT|ppt|幻灯片|文档|表格)|改.{0,6}文件|(跑|运行).{0,4}命令/;
+// 演示：学习或工作上的问题（交给小助手回答，不用确认）。
+const MOCK_ASK = /这道题|这题|帮我(解|算)|作业题|怎么解|工作上(的)?问题/;
 
 // 演示模式下也走一遍「派活 → 确认 → 汇报」，方便不花钱检查界面。
 export function mockDelegate(payload) {
   const messages = Array.isArray(payload.messages) ? payload.messages : [];
   const last = [...messages].reverse().find((message) => message.role === "user");
   const text = String(last?.content || "").trim();
+  if (MOCK_ASK.test(text)) return { call_id: "mock-" + Date.now(), task: text.slice(0, 400), subdir: "", kind: "ask" };
   if (!MOCK_DELEGATE.test(text)) return null;
-  return { call_id: "mock-" + Date.now(), task: text.slice(0, 400), subdir: "" };
+  return { call_id: "mock-" + Date.now(), task: text.slice(0, 400), subdir: "", kind: "make" };
 }
 
 export function buildMockResumeReply(toolResult) {
@@ -207,6 +217,17 @@ export function buildMockResumeReply(toolResult) {
   try {
     result = JSON.parse(toolResult.output);
   } catch {}
+  let kind = "make";
+  try {
+    kind = JSON.parse(toolResult.arguments || "{}").kind === "ask" ? "ask" : "make";
+  } catch {}
+  if (kind === "ask") {
+    // 演示用的中性文字；真回复由模型按角色卡的口吻转述。
+    if (result.status === "queued_offline") return "[演示] 家里电脑上的小助手现在没开，问题先排着，电脑开了会自动处理。";
+    if (result.status === "declined") return "[演示] 好，这个问题先不问了。";
+    if (result.status !== "done") return `[演示] 小助手那边没答上来：${result.error || "不知道哪里卡住了"}。`;
+    return `[演示] 小助手的回答要点：${String(result.answer || "（没有内容）").slice(0, 200)}`;
+  }
   if (result.status === "declined") return "好，那就先不动你电脑上的东西。想做的时候再叫我。";
   if (result.status === "queued_offline") return "家里电脑好像没开，小助手那边没人接。我先把这件事排着，电脑一开就会做；不想等了就在卡片上点取消。";
   if (result.status !== "done") return `小助手那边没做成：${result.error || "不知道哪里卡住了"}。我们等会儿再试一次？`;
@@ -321,13 +342,20 @@ async function streamMock(payload, env, send) {
   if (!payload.toolResult && !payload.hasImage) {
     const call = mockDelegate(payload);
     if (call) {
-      send({ type: "delta", text: "好呀，这个我让小助手来做。" });
+      const preamble = call.kind === "ask" ? "[演示] 这个问题交给小助手。" : "好呀，这个我让小助手来做。";
+      send({ type: "delta", text: preamble });
       send({
         type: "agent_confirm",
         call_id: call.call_id,
         task: call.task,
         subdir: call.subdir,
-        pending: { call_id: call.call_id, name: "delegate_to_agent", arguments: JSON.stringify(call), preamble: "好呀，这个我让小助手来做。" },
+        kind: call.kind,
+        pending: {
+          call_id: call.call_id,
+          name: "delegate_to_agent",
+          arguments: JSON.stringify({ task: call.task, subdir: call.subdir, kind: call.kind }),
+          preamble,
+        },
       });
       send({ type: "done", citations: [] });
       return;
@@ -466,6 +494,7 @@ async function relayUpstream(upstream, send, model) {
         call_id: flow.call.call_id,
         task: args.task,
         subdir: args.subdir,
+        kind: args.kind,
         pending: {
           call_id: flow.call.call_id,
           name: "delegate_to_agent",
@@ -553,6 +582,7 @@ async function relayGemini(upstream, send, env) {
         call_id: flow.call.call_id,
         task: args.task,
         subdir: args.subdir,
+        kind: args.kind,
         pending: {
           call_id: flow.call.call_id,
           name: "delegate_to_agent",

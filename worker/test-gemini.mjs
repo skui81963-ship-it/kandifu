@@ -445,7 +445,7 @@ await check("派活：Gemini 的 functionCall 变成确认卡片，点了确认�
         assert.deepEqual(c[1].parts[0], { text: "好呀，我让小助手来做。" });
         assert.equal(c[1].parts[1].functionCall.name, "delegate_to_agent");
         assert.equal(c[1].parts[1].functionCall.id, "fc-9");
-        assert.deepEqual(c[1].parts[1].functionCall.args, args);
+        assert.deepEqual(c[1].parts[1].functionCall.args, { ...args, kind: "make" }); // 后端会补上 kind（默认 make）
         assert.equal(c[1].parts[1].thoughtSignature, "skip_thought_signature_validator");
         assert.equal(c[2].role, "user");
         assert.equal(c[2].parts[0].functionResponse.id, "fc-9");
