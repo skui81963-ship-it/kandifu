@@ -340,7 +340,7 @@ function showDiag() {
       "--app-h " + (appEl.style.getPropertyValue("--app-h") || "-") + "  --vp-gap " + (appEl.style.getPropertyValue("--vp-gap") || "-") + "  short-vp " + appEl.classList.contains("short-vp") + "\n" +
       "html 底色 " + html + "\n" +
       "玻璃 alpha " + (rootCs.getPropertyValue("--card-alpha").trim() || "-") + " → " + (rootCs.getPropertyValue("--card-alpha-eff").trim() || "-") + "  奶油层 " + tint + "\n" +
-      "糊图 " + (back ? (back.complete ? back.naturalWidth + "x" + back.naturalHeight : "加载中") + (back.classList.contains("is-ph") ? "(占位)" : "") + " " + (backCs ? backCs.filter + " op" + backCs.opacity + " " + Math.round(back.getBoundingClientRect().top) + "→" + Math.round(back.getBoundingClientRect().bottom) : "") : "-") + "\n" +
+      "糊图 " + (back ? (back.complete ? back.naturalWidth + "x" + back.naturalHeight : "加载中") + (back.classList.contains("is-ph") ? "(占位)" : "") + (appEl.classList.contains("cg-tall") ? " 竖长背景" : "") + (appEl.dataset.cgRatio ? " 高/宽" + appEl.dataset.cgRatio : "") + " " + (backCs ? backCs.filter + " op" + backCs.opacity + " " + Math.round(back.getBoundingClientRect().top) + "→" + Math.round(back.getBoundingClientRect().bottom) : "") : "-") + "\n" +
       "叠层 " + stack;
   };
   tick();
@@ -1275,6 +1275,59 @@ function showStudy(tab) {
   document.getElementById("panel-notes").hidden = tab !== "notes";
 }
 
+// ---------- 头像：选图后的处理 ----------
+// 800KB 以内原样保存（原图、原尺寸，不重新压缩）；更大的（比如手机直接拍的整张照片）缩到最长边 2800px 以内再存成 JPEG，
+// 一路降质量直到小于 800KB。1500×2699 这种竖长的全身立绘不会被缩小。
+const AVATAR_KEEP_BYTES = 800000;
+const AVATAR_MAX_SIDE = 2800;
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("这张图片读不了"));
+    reader.readAsDataURL(file);
+  });
+}
+
+function loadImageFromFile(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("这张图片读不了"));
+    };
+    img.src = url;
+  });
+}
+
+async function prepareAvatar(file) {
+  if (file.size <= AVATAR_KEEP_BYTES) return readFileAsDataUrl(file);
+  if (file.type === "image/gif") throw new Error("GIF 请小于 800KB");
+  const img = await loadImageFromFile(file);
+  let scale = Math.min(1, AVATAR_MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+  for (let round = 0; round < 4; round += 1) {
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    for (const quality of [0.92, 0.86, 0.8, 0.72, 0.64]) {
+      const dataUrl = canvas.toDataURL("image/jpeg", quality);
+      if (dataUrl.length * 0.75 <= AVATAR_KEEP_BYTES) return dataUrl;
+    }
+    scale *= 0.8;
+  }
+  throw new Error("这张图片太大了，存不下，换一张小一点的");
+}
+
 // 立绘（电脑和手机共用）的唯一入口。
 // 第二版要做「不同情绪换不同立绘」：给每种情绪准备一张图，
 // 情绪变了就调用 setCg(那张图的地址)，别处不用动。现在只用角色卡里的头像这一张。
@@ -1294,6 +1347,30 @@ function cgApply(src) {
     img.classList.toggle("is-ph", isPh);
   }
   document.getElementById("cg-stage").classList.toggle("is-placeholder", isPh);
+  markTallPortrait(src, isPh);
+}
+
+// 竖长的全身立绘（高 ÷ 宽 ≥ 1.4）：给 .app 加 cg-tall，手机上改成整屏背景（样式在 css 里，电脑版没有这套样式）。
+// 量图要等它加载完，所以是异步的；换图太快时只认最后一张。
+let tallToken = 0;
+function markTallPortrait(src, isPh) {
+  const app = document.querySelector(".app");
+  const token = ++tallToken;
+  if (isPh) {
+    app.classList.remove("cg-tall");
+    return;
+  }
+  const probe = new Image();
+  probe.onload = () => {
+    if (token !== tallToken) return;
+    const ratio = probe.naturalWidth > 0 ? probe.naturalHeight / probe.naturalWidth : 0;
+    app.classList.toggle("cg-tall", ratio >= 1.4);
+    app.dataset.cgRatio = ratio ? ratio.toFixed(2) : "";
+  };
+  probe.onerror = () => {
+    if (token === tallToken) app.classList.remove("cg-tall");
+  };
+  probe.src = src;
 }
 
 // 把正在进行的淡入立刻做完：旧的两张换成新图，临时叠上去的两张拿掉。
@@ -1801,20 +1878,16 @@ function bind() {
     }
   });
 
-  document.getElementById("card-file").addEventListener("change", (event) => {
+  document.getElementById("card-file").addEventListener("change", async (event) => {
     const file = event.target.files && event.target.files[0];
     event.target.value = "";
     if (!file) return;
-    if (file.size > 450000) {
-      toast("头像请小于 450KB");
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      pendingAvatar = String(reader.result || "");
+    try {
+      pendingAvatar = await prepareAvatar(file);
       document.getElementById("card-preview").src = pendingAvatar;
-    };
-    reader.readAsDataURL(file);
+    } catch (err) {
+      toast(err.message || "这张图片读不了");
+    }
   });
 
   document.getElementById("card-export").addEventListener("click", () => {

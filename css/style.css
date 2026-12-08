@@ -927,6 +927,38 @@ code {
   .app[data-page="chat"].card-hidden .cg-backdrop,
   .app[data-page="chat"].card-hidden .cg-backdrop.is-ph { opacity: 0; }
 
+  /* ---------- 手机聊天页：竖长的全身立绘（高 ÷ 宽 ≥ 1.4）当整屏背景 ----------
+     app.js 的 cgApply() 量一下图，是竖长的就给 .app 加 cg-tall；横图 / 方图 / 占位图不加，一切照旧（上面那套）。
+     · #cg-backdrop 变成整屏清楚的背景：铺满（cover）、水平居中、贴着顶（脸在状态栏下面看得到），不糊、不透明度 1、
+       藏起来时也不淡出，所以对话框滑下去的整个过程里图都一动不动，不放大、不换图。
+     · .cg-stage（上半屏那块）只留位置：它决定对话框的上沿在哪，里面的图和底色都不画，透出后面这张背景。
+     · 对话框那块玻璃（#card-glass）在这张图上再糊一层（backdrop-filter，同一张图、同样的大小和位置，所以不会有接缝），
+       上面照旧盖半透明奶油色（透明度跟「对话框透明度」滑块）。浏览器要是糊不了，也只是少了模糊，图照样隐约透出来。
+     · 主屏幕 App 里视口比屏幕矮时，背景最后 72px 淡成奶油色，和下面系统填的纯色条接上。 */
+  .app.cg-tall[data-page="chat"] .cg-backdrop {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center top;
+    filter: none;
+    opacity: 1;
+    transition: none;
+  }
+  .app.cg-tall[data-page="chat"].card-hidden .cg-backdrop { opacity: 1; }
+  .app.cg-tall.short-vp[data-page="chat"] .cg-backdrop {
+    -webkit-mask-image: linear-gradient(#000 calc(100% - 72px), transparent 100%);
+    mask-image: linear-gradient(#000 calc(100% - 72px), transparent 100%);
+  }
+  .app.cg-tall[data-page="chat"] .cg-stage { background: none; }
+  .app.cg-tall[data-page="chat"] .cg-stage .cg,
+  .app.cg-tall[data-page="chat"] .cg-stage .cg-bg,
+  .app.cg-tall[data-page="chat"] .cg-stage .cg-next { visibility: hidden; }
+  .app.cg-tall[data-page="chat"] .card-glass {
+    -webkit-backdrop-filter: blur(18px) saturate(1.2);
+    backdrop-filter: blur(18px) saturate(1.2);
+  }
+
   /* ---------- 手机聊天页：顶栏整条拿掉 ----------
      名字条、连接状态、计 / 记 / ⚙ 在手机上全部不显示，顶部留空，立绘一直铺到屏幕最上沿。
      只用 display:none 藏起来，元素还在页面里（电脑版要用，app.js 也还会读写它们，所以不会报错）。 */
