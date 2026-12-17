@@ -88,8 +88,9 @@ export function imageOnlyText(content) {
 // 演示回复：认出有图，用角色的口吻接一句。
 export function buildMockImageReply(payload) {
   const card = payload.card || {};
-  const name = card.name || "学习搭档";
+  const name = card.name || "";
   const user = card.userName || "你";
   const hello = user === "你" ? "你好" : user;
-  return `${hello}，我是${name}。图片收到啦。\n\n（现在是演示模式，我还看不到图里画了什么；接上真钥匙以后，我就会认真看，再跟你聊。）`;
+  const intro = name ? `${hello}，我是${name}。` : `${hello}。`;
+  return `${intro}图片收到啦。\n\n（现在是演示模式，我还看不到图里画了什么；接上真钥匙以后，我就会认真看，再跟你聊。）`;
 }
