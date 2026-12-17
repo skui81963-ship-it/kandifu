@@ -1,0 +1,462 @@
+// 分层画面：人物、椅子、背景。帘子只在电脑上框在两侧。
+// 图不在这个文件里。仓库里没有这些图。
+// 本机如果放了 dev-private/manifest.json（这个目录不进 git），测试就读它。
+// 否则读后端 /api/studio，手机和电脑共用 R2 里的那一份。
+// 不给图起名字。编号对不上，就显示目录里的平时那张。
+
+(function () {
+  const POSE_KEY = "kandifu.poseId.v1";
+  const AVATAR_KEY = "kandifu.chatAvatar.v1";
+  const INBOX_KEY = "kandifu.inbox.v1";
+
+  let pack = null;
+  let poseId = "";
+  let pendingInbox = "";
+  let spread = 0;
+  const inbox = new Map();
+
+  function $(id) {
+    return document.getElementById(id);
+  }
+
+  // 和 worker/src/studio.js 的 takeMarkers 是同一套标记。
+  function takeMarkers(raw) {
+    const poses = [];
+    const avatars = [];
+    let look = false;
+    const text = String(raw || "")
+      .replace(/\[\[pose:([A-Za-z0-9_-]{1,40})\]\]/g, (_, id) => {
+        poses.push(id);
+        return "";
+      })
+      .replace(/\[\[avatar(?::([A-Za-z0-9_-]{1,40}))?\]\]/g, (_, id) => {
+        avatars.push(id || "");
+        return "";
+      })
+      .replace(/\[\[look\]\]/g, () => {
+        look = true;
+        return "";
+      });
+    return { text, poses, avatars, look };
+  }
+
+  function active() {
+    return Boolean(pack && pack.poses.length);
+  }
+
+  function headers() {
+    const headers = {};
+    try {
+      const code = typeof accessCode === "function" ? accessCode() : "";
+      if (code) headers["X-Access-Code"] = code;
+    } catch {
+      /* 没口令就空着 */
+    }
+    return headers;
+  }
+
+  function worker() {
+    try {
+      return typeof workerBase === "function" ? workerBase() : "";
+    } catch {
+      return "";
+    }
+  }
+
+  async function asObjectUrl(url) {
+    if (!url) return "";
+    if (!url.startsWith("/api/")) return url;
+    const base = worker();
+    if (!base) return "";
+    const res = await fetch(base + url, { headers: headers() });
+    if (!res.ok) return "";
+    return URL.createObjectURL(await res.blob());
+  }
+
+  function rememberLocalInbox() {
+    try {
+      const raw = localStorage.getItem(INBOX_KEY);
+      const list = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(list)) return;
+      for (const item of list) {
+        if (item && typeof item.id === "string" && typeof item.dataUrl === "string" && item.dataUrl.startsWith("data:image/")) {
+          inbox.set(item.id, item.dataUrl);
+        }
+      }
+    } catch {
+      /* 读不到就当没有 */
+    }
+  }
+
+  function chosenAvatar() {
+    try {
+      const value = localStorage.getItem(AVATAR_KEY) || "";
+      if (value.startsWith("data:image/")) return value;
+    } catch {
+      /* 这台浏览器不让读 */
+    }
+    return "";
+  }
+
+  function chatAvatarSrc(card) {
+    return chosenAvatar() || (window.StudyCard ? StudyCard.avatarSrc(card) : "assets/placeholder.svg");
+  }
+
+  function poseById(id) {
+    return pack.poses.find((pose) => pose.id === id) || null;
+  }
+
+  function currentFigureUrl() {
+    const pose = poseById(poseId) || poseById(pack.fallbackId) || pack.poses[0];
+    return pose ? pose.src : "";
+  }
+
+  function showFigure(url) {
+    if (!active()) return;
+    const img = $("scene-figure");
+    if (!img || !url) return;
+    const pose = pack.poses.find((item) => item.src === url);
+    const resolved = new URL(url, location.href).href;
+    if (img.src !== resolved) img.src = url;
+    const chair = $("scene-chair");
+    if (chair) {
+      const x = pose ? Number(pose.chairX) || 0 : 0;
+      const y = pose ? Number(pose.chairY) || 0 : 0;
+      chair.style.transform = "translate(" + x + "%, " + y + "%)";
+    }
+    if (pose) {
+      poseId = pose.id;
+      const app = document.querySelector(".app");
+      if (app) app.dataset.pose = poseId;
+      try {
+        localStorage.setItem(POSE_KEY, poseId);
+      } catch {
+        /* 记不住编号也不影响这一次显示 */
+      }
+    }
+  }
+
+  function applyPose(id) {
+    if (!active()) return "";
+    const pose = poseById(id) || poseById(pack.fallbackId) || pack.poses[0];
+    if (!pose) return "";
+    showFigure(pose.src);
+    return pose.id;
+  }
+
+  function sampleFloor(url) {
+    if (!url) return;
+    const probe = new Image();
+    probe.onload = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = 4;
+        canvas.height = 4;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        const slice = Math.max(1, Math.min(4, probe.naturalHeight));
+        ctx.drawImage(probe, 0, probe.naturalHeight - slice, probe.naturalWidth, slice, 0, 0, 4, 4);
+        const data = ctx.getImageData(0, 3, 4, 1).data;
+        let r = 0;
+        let g = 0;
+        let b = 0;
+        for (let i = 0; i < 4; i += 1) {
+          r += data[i * 4];
+          g += data[i * 4 + 1];
+          b += data[i * 4 + 2];
+        }
+        const color = "rgb(" + Math.round(r / 4) + ", " + Math.round(g / 4) + ", " + Math.round(b / 4) + ")";
+        document.documentElement.style.backgroundColor = color;
+        document.body.style.backgroundColor = color;
+        const meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.content = color;
+        const app = document.querySelector(".app");
+        if (app) app.style.setProperty("--scene-fill", color);
+      } catch {
+        /* 跨域图读不了像素时，保持原来的底色 */
+      }
+    };
+    probe.src = url;
+  }
+
+  function renderDiary() {
+    const pages = pack && Array.isArray(pack.pages) ? pack.pages : [];
+    const left = $("diary-left");
+    const right = $("diary-right");
+    const label = $("diary-page-label");
+    if (left) left.textContent = pages[spread * 2] || "";
+    if (right) right.textContent = pages[spread * 2 + 1] || "";
+    const spreads = Math.max(1, Math.ceil(pages.length / 2) || 1);
+    if (label) label.textContent = pages.length ? spread + 1 + " / " + spreads : "";
+  }
+
+  function openDiary() {
+    if (!pack || !pack.diaryOpenUrl) return;
+    spread = 0;
+    renderDiary();
+    const reader = $("diary-reader");
+    if (!reader) return;
+    reader.hidden = false;
+  }
+
+  function closeDiary() {
+    const reader = $("diary-reader");
+    if (reader) reader.hidden = true;
+  }
+
+  function turnDiary(dir) {
+    const pages = pack && Array.isArray(pack.pages) ? pack.pages : [];
+    const spreads = Math.max(1, Math.ceil(pages.length / 2) || 1);
+    const next = spread + dir;
+    if (next < 0 || next >= spreads) return;
+    spread = next;
+    const sheet = document.querySelector(".diary-sheet");
+    if (sheet) {
+      sheet.classList.remove("is-turn");
+      void sheet.offsetWidth;
+      sheet.classList.add("is-turn");
+    }
+    renderDiary();
+  }
+
+  function bindDiary() {
+    const openBtn = $("diary-toggle");
+    if (openBtn) openBtn.addEventListener("click", openDiary);
+    const closeBtn = $("diary-close");
+    const back = $("diary-back");
+    if (closeBtn) closeBtn.addEventListener("click", closeDiary);
+    if (back) back.addEventListener("click", closeDiary);
+    const prev = $("diary-prev");
+    const next = $("diary-next");
+    if (prev) prev.addEventListener("click", () => turnDiary(-1));
+    if (next) next.addEventListener("click", () => turnDiary(1));
+    document.addEventListener("keydown", (event) => {
+      const reader = $("diary-reader");
+      if (!reader || reader.hidden) return;
+      if (event.key === "Escape") closeDiary();
+      if (event.key === "ArrowRight") turnDiary(1);
+      if (event.key === "ArrowLeft") turnDiary(-1);
+    });
+  }
+
+  function mount() {
+    const app = document.querySelector(".app");
+    if (!app) return;
+    app.classList.add("scene-on");
+    app.classList.remove("cg-tall");
+    const fit = $("scene-fit");
+    if (fit) fit.hidden = false;
+    const blur = $("scene-room-blur");
+    if (blur && pack.roomUrl) {
+      blur.src = pack.roomUrl;
+      blur.hidden = false;
+    }
+    const room = $("scene-room");
+    const chair = $("scene-chair");
+    const curtains = $("scene-curtains");
+    if (room && pack.roomUrl) room.src = pack.roomUrl;
+    if (chair && pack.chairUrl) chair.src = pack.chairUrl;
+    if (curtains && pack.curtainsUrl) curtains.src = pack.curtainsUrl;
+    const book = $("diary-toggle");
+    const closed = $("diary-closed-img");
+    if (book && closed && pack.diaryClosedUrl) {
+      closed.src = pack.diaryClosedUrl;
+      book.hidden = false;
+    }
+    const opened = $("diary-open-img");
+    if (opened && pack.diaryOpenUrl) opened.src = pack.diaryOpenUrl;
+    sampleFloor(pack.roomUrl);
+    let saved = "";
+    try {
+      saved = localStorage.getItem(POSE_KEY) || "";
+    } catch {
+      saved = "";
+    }
+    applyPose(saved);
+  }
+
+  async function hydrate(raw, localBase) {
+    const poses = [];
+    for (const item of Array.isArray(raw.poses) ? raw.poses : []) {
+      if (!item || typeof item.id !== "string") continue;
+      if (!/^[A-Za-z0-9_-]{1,40}$/.test(item.id) || item.id.startsWith("in_")) continue;
+      const file = item.file ? localBase + item.file : item.url || "";
+      const src = await asObjectUrl(file);
+      if (!src) continue;
+      poses.push({
+        id: item.id,
+        note: typeof item.note === "string" ? item.note.slice(0, 200) : "",
+        src,
+        chairX: Number(item.chairX) || 0,
+        chairY: Number(item.chairY) || 0,
+      });
+      if (poses.length >= 24) break;
+    }
+    if (!poses.length) return null;
+    let fallbackId = typeof raw.fallbackId === "string" ? raw.fallbackId : "";
+    if (!poses.some((pose) => pose.id === fallbackId)) fallbackId = poses[0].id;
+    const pages = Array.isArray(raw.pages) ? raw.pages.filter((page) => typeof page === "string").slice(0, 40) : [];
+    const roomFile = raw.room ? (String(raw.room).startsWith("/api/") ? raw.room : localBase + raw.room) : "";
+    const chairFile = raw.chair ? (String(raw.chair).startsWith("/api/") ? raw.chair : localBase + raw.chair) : "";
+    const curtainFile = raw.curtains ? (String(raw.curtains).startsWith("/api/") ? raw.curtains : localBase + raw.curtains) : "";
+    const closedFile = raw.diaryClosed ? (String(raw.diaryClosed).startsWith("/api/") ? raw.diaryClosed : localBase + raw.diaryClosed) : "";
+    const openFile = raw.diaryOpen ? (String(raw.diaryOpen).startsWith("/api/") ? raw.diaryOpen : localBase + raw.diaryOpen) : "";
+    return {
+      fallbackId,
+      poses,
+      pages,
+      roomUrl: await asObjectUrl(roomFile),
+      chairUrl: await asObjectUrl(chairFile),
+      curtainsUrl: await asObjectUrl(curtainFile),
+      diaryClosedUrl: await asObjectUrl(closedFile),
+      diaryOpenUrl: await asObjectUrl(openFile),
+    };
+  }
+
+  async function loadLocal() {
+    try {
+      const res = await fetch("dev-private/manifest.json", { cache: "no-store" });
+      if (!res.ok) return null;
+      return hydrate(await res.json(), "dev-private/");
+    } catch {
+      return null;
+    }
+  }
+
+  async function loadWorker() {
+    const base = worker();
+    if (!base) return null;
+    try {
+      const res = await fetch(base + "/api/studio", { headers: headers() });
+      if (!res.ok) return null;
+      return hydrate(await res.json(), "");
+    } catch {
+      return null;
+    }
+  }
+
+  function catalogForPrompt() {
+    if (!active()) return null;
+    const studio = {
+      fallbackId: pack.fallbackId,
+      poses: pack.poses.map((pose) => ({ id: pose.id, note: pose.note || "" })),
+    };
+    if (pendingInbox) studio.inboxId = pendingInbox;
+    return studio;
+  }
+
+  function saveAvatar(dataUrl) {
+    if (!dataUrl || !dataUrl.startsWith("data:image/")) return false;
+    try {
+      localStorage.setItem(AVATAR_KEY, dataUrl);
+    } catch {
+      return false;
+    }
+    return true;
+  }
+
+  async function rememberInbox(dataUrl) {
+    if (!dataUrl || !dataUrl.startsWith("data:image/")) return "";
+    const id = "in_" + Math.random().toString(36).slice(2, 10);
+    inbox.set(id, dataUrl);
+    pendingInbox = id;
+    try {
+      const raw = localStorage.getItem(INBOX_KEY);
+      const list = raw ? JSON.parse(raw) : [];
+      const next = Array.isArray(list) ? list.filter((item) => item && item.id !== id) : [];
+      if (dataUrl.length < 180000) next.push({ id, dataUrl });
+      while (next.length > 6) next.shift();
+      localStorage.setItem(INBOX_KEY, JSON.stringify(next));
+    } catch {
+      /* 太大就只留在这一次页面里 */
+    }
+    const base = worker();
+    if (base) {
+      try {
+        const blob = await (await fetch(dataUrl)).blob();
+        await fetch(base + "/api/studio/file/inbox/" + id, {
+          method: "PUT",
+          headers: { ...headers(), "Content-Type": blob.type || "image/jpeg" },
+          body: blob,
+        });
+      } catch {
+        /* 后端没开时，头像先留在这台浏览器 */
+      }
+    }
+    return id;
+  }
+
+  function adoptAvatar(id, imageDataUrl) {
+    if (!id) {
+      if (imageDataUrl) saveAvatar(imageDataUrl);
+      return;
+    }
+    if (!id.startsWith("in_")) return;
+    if (pack && pack.poses.some((pose) => pose.id === id)) return;
+    const stored = inbox.get(id);
+    if (stored) saveAvatar(stored);
+    const base = worker();
+    if (!base) return;
+    fetch(base + "/api/studio/avatar", {
+      method: "POST",
+      headers: { ...headers(), "Content-Type": "application/json" },
+      body: JSON.stringify({ id }),
+    }).catch(() => {});
+  }
+
+  async function lookNow() {
+    const base = worker();
+    if (!base || !active()) return;
+    try {
+      const res = await fetch(base + "/api/studio/look", {
+        method: "POST",
+        headers: { ...headers(), "Content-Type": "application/json" },
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data || !Array.isArray(data.notes)) return;
+      for (const item of data.notes) {
+        const pose = poseById(item.id);
+        if (pose && typeof item.note === "string" && item.note) pose.note = item.note.slice(0, 200);
+      }
+    } catch {
+      /* 没钥匙或没连上时，不编一句备注 */
+    }
+  }
+
+  function afterReply({ poses, avatars, look, imageDataUrl }) {
+    if (poses && poses.length) applyPose(poses[poses.length - 1]);
+    if (avatars && avatars.length) {
+      adoptAvatar(avatars[avatars.length - 1], imageDataUrl || "");
+      if (typeof applyBuddy === "function") applyBuddy();
+    }
+    pendingInbox = "";
+    if (look) lookNow();
+  }
+
+  async function init() {
+    rememberLocalInbox();
+    bindDiary();
+    pack = await loadLocal();
+    if (!pack) pack = await loadWorker();
+    if (!pack) return;
+    mount();
+    if (typeof applyBuddy === "function") applyBuddy();
+  }
+
+  window.KandifuScene = {
+    takeMarkers,
+    active,
+    catalogForPrompt,
+    chatAvatarSrc,
+    currentFigureUrl,
+    showFigure,
+    applyPose,
+    openDiary,
+    closeDiary,
+    turnDiary,
+    rememberInbox,
+    afterReply,
+  };
+
+  init();
+})();

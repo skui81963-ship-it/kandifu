@@ -150,8 +150,19 @@ function stripTags(raw) {
       }
       return "";
     });
-  const cleaned = stripBracketActions(text).replace(/\n{3,}/g, "\n\n").trim();
-  return { text: cleaned, memories, notes, reminders, focus };
+  let poses = [];
+  let avatars = [];
+  let look = false;
+  let body = text;
+  if (window.KandifuScene) {
+    const marks = KandifuScene.takeMarkers(text);
+    body = marks.text;
+    poses = marks.poses;
+    avatars = marks.avatars;
+    look = marks.look;
+  }
+  const cleaned = stripBracketActions(body).replace(/\n{3,}/g, "\n\n").trim();
+  return { text: cleaned, memories, notes, reminders, focus, poses, avatars, look };
 }
 
 // 字还在往外冒时，末尾可能是半个 [[memory: 。先藏起来，避免标签闪一下。
@@ -677,7 +688,7 @@ function messageNode(message) {
   if (message.role !== "user") {
     const img = document.createElement("img");
     img.className = "avatar-sm";
-    img.src = StudyCard.avatarSrc(currentCard());
+    img.src = window.KandifuScene ? KandifuScene.chatAvatarSrc(currentCard()) : StudyCard.avatarSrc(currentCard());
     img.alt = "";
     wrap.appendChild(img);
   }
@@ -807,6 +818,8 @@ function buildContext(intent) {
     checkins: state.checkins.slice(-5).map((item) => `${item.date} ${item.summary}`),
     // 学习专注模式：在不在专注、专注了几分钟、刚结束等着说收获（js/focus.js）。
     ...(window.KandifuFocus ? { focus: window.KandifuFocus.context(intent) } : {}),
+    // 动作库：只带编号和她自己写过的备注。没有库时不带。
+    ...(window.KandifuScene && KandifuScene.catalogForPrompt() ? { studio: KandifuScene.catalogForPrompt() } : {}),
   };
 }
 
@@ -861,6 +874,7 @@ function applySideEffects(parsed, citations) {
 async function sendUserText(text, intent, image) {
   const clean = text.trim();
   if ((!clean && !image) || sending) return;
+  if (image && window.KandifuScene) await KandifuScene.rememberInbox(image.dataUrl);
   pushMessage({
     id: crypto.randomUUID(),
     role: "user",
@@ -1005,6 +1019,14 @@ async function streamReply({ intent, toolResult, skipIds = [], image } = {}) {
       message.content = parsed.text || "……我好像没说出来。再说一次？";
     }
     const added = applySideEffects(parsed, citations);
+    if (window.KandifuScene) {
+      KandifuScene.afterReply({
+        poses: parsed.poses,
+        avatars: parsed.avatars,
+        look: parsed.look,
+        imageDataUrl: image || "",
+      });
+    }
     persist();
     // 学习专注：她回复里的开始 / 结束 / 收获标记。
     if (window.KandifuFocus && parsed.focus.length) window.KandifuFocus.afterReply(parsed.focus);
@@ -1481,12 +1503,20 @@ function applyBuddy() {
     document.title = "AI 学习搭档";
   }
   const src = StudyCard.avatarSrc(card);
+  // 聊天头像和全身立绘分开。她选过的头像优先；还没选时用角色卡里现有的那张。
+  const avatar = window.KandifuScene ? KandifuScene.chatAvatarSrc(card) : src;
+  document.getElementById("avatar").src = avatar;
+  document.querySelectorAll(".avatar-sm").forEach((img) => {
+    img.src = avatar;
+  });
+  // 有动作库时只换人物层，椅子和背景不动。没有库时仍用角色卡那一张。
+  if (window.KandifuScene && KandifuScene.active()) {
+    const figure = window.KandifuFocus ? window.KandifuFocus.portrait(KandifuScene.currentFigureUrl()) : KandifuScene.currentFigureUrl();
+    KandifuScene.showFigure(figure);
+    return;
+  }
   // 学习专注中、又放了专注立绘时，换成那张；没放就还是平时这张。头像不跟着换。
   setCg(window.KandifuFocus ? window.KandifuFocus.portrait(src) : src);
-  document.getElementById("avatar").src = src;
-  document.querySelectorAll(".avatar-sm").forEach((img) => {
-    img.src = src;
-  });
 }
 
 function rewriteTodayGreeting() {

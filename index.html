@@ -24,6 +24,7 @@
     <link rel="stylesheet" href="css/style.css" />
     <link rel="stylesheet" href="css/fitness.css" />
     <link rel="stylesheet" href="css/image.css" />
+    <link rel="stylesheet" href="css/scene.css" />
   </head>
   <body>
     <!--
@@ -35,10 +36,20 @@
     -->
     <div class="app" data-page="chat">
       <!--
-        立绘。电脑版是铺满窗口的大图；手机版是聊天页上半屏的一张图（只在聊天页显示）。
-        换图只走 js/app.js 里的 setCg(url)。第二版做「情绪换立绘」时，
-        只要在情绪变化时调用 setCg(某张图的地址) 就行，不用改这里。
+        立绘。没有私密动作库时，仍是一张图，换图走 js/app.js 的 setCg(url)。
+        有动作库时（js/scene.js），人物、椅子、背景分成三层，只换人物那一层。
+        图不在仓库里。
       -->
+      <img id="scene-room-blur" class="scene-room-blur" alt="" hidden />
+      <div id="scene-fit" class="scene-fit" hidden>
+        <img id="scene-room" class="scene-layer scene-room" alt="" />
+        <img id="scene-chair" class="scene-layer scene-chair" alt="" />
+        <img id="scene-figure" class="scene-layer scene-figure" alt="" />
+        <img id="scene-curtains" class="scene-layer scene-curtains" alt="" />
+        <button id="diary-toggle" class="diary-toggle" type="button" hidden aria-label="打开日记">
+          <img id="diary-closed-img" alt="" />
+        </button>
+      </div>
       <!-- 手机版：整屏的模糊底（和 #cg-bg 同一张图、同样的模糊）。对话框藏起来后，立绘下面那半屏露出的就是它。
            它在 .cg-stage 外面、排在它前面，所以不会影响立绘本身的大小和裁切；换图跟着 setCg() 里的 cgApply() 走。电脑版不显示。 -->
       <img id="cg-backdrop" class="cg-backdrop is-ph" src="assets/placeholder.svg" alt="" aria-hidden="true" />
@@ -415,12 +426,26 @@
       <div id="toast" class="toast" role="status" aria-live="polite"></div>
     </div>
 
+    <div id="diary-reader" class="diary-reader" hidden>
+      <button id="diary-back" class="diary-back" type="button" aria-label="合上日记"></button>
+      <div class="diary-sheet" role="dialog" aria-modal="true" aria-label="日记">
+        <img id="diary-open-img" class="diary-open" alt="" />
+        <div id="diary-left" class="diary-leaf left"></div>
+        <div id="diary-right" class="diary-leaf right"></div>
+        <button id="diary-prev" class="diary-hit prev" type="button" aria-label="上一页"></button>
+        <button id="diary-next" class="diary-hit next" type="button" aria-label="下一页"></button>
+        <p id="diary-page-label" class="diary-page-label"></p>
+        <button id="diary-close" class="diary-close" type="button" aria-label="合上">×</button>
+      </div>
+    </div>
+
     <script src="js/config.js"></script>
     <script src="js/storage.js"></script>
     <script src="js/card.js"></script>
     <script src="js/api.js"></script>
     <script src="js/cloud.js"></script>
     <script src="js/image.js"></script>
+    <script src="js/scene.js"></script>
     <script src="js/app.js"></script>
     <script src="js/agent-remote.js"></script>
     <script src="js/tts.js"></script>
