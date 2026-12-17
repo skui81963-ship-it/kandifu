@@ -206,6 +206,19 @@ const KandifuCloud = (() => {
     return api("/api/persona", { method: "DELETE" });
   }
 
+  // 角色卡的私有副本。和云端人设分开：这里只存一张规范化后的卡，方便别的设备打开时用同一张。
+  function fetchCard() {
+    return api("/api/card");
+  }
+
+  function saveCard(card) {
+    return api("/api/card", { method: "PUT", body: { card } });
+  }
+
+  function removeCard() {
+    return api("/api/card", { method: "DELETE" });
+  }
+
   // ---------- 提醒 ----------
   async function listReminders() {
     return (await api("/api/reminders")).reminders || [];
@@ -275,6 +288,9 @@ const KandifuCloud = (() => {
     savePrefs,
     syncPersona,
     deletePersona,
+    fetchCard,
+    saveCard,
+    removeCard,
     listReminders,
     addReminder,
     removeReminder,

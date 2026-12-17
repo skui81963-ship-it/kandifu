@@ -182,10 +182,12 @@ await check("读图走 deepseek-flash，提示里不带标签，已有备注的�
   assert.equal(seen[0].url, "https://api.deepseek.com/chat/completions");
   const body = JSON.parse(seen[0].init.body);
   assert.equal(body.model, "deepseek-flash");
+  assert.ok(body.max_tokens >= 1024);
   assert.equal(body.messages[0].content[0].text, LOOK_TEXT);
   assert.equal(body.messages[0].content[1].type, "image_url");
   assert.match(body.messages[0].content[1].image_url.url, /^data:image\/png;base64,/);
   for (const word of LABELS) assert.equal(body.messages[0].content[0].text.includes(word), false);
+  assert.equal(result.failed, 0);
   assert.equal(result.notes.length, 1);
   assert.equal(result.notes[0].id, "p1");
   assert.match(result.notes[0].note, /椅背/);
@@ -196,7 +198,40 @@ await check("读图走 deepseek-flash，提示里不带标签，已有备注的�
   });
   assert.equal(again.length, 0);
   const req = visionRequest({ DEEPSEEK_API_KEY: "k", DEEPSEEK_VISION_MODEL: "deepseek-flash" }, "data:image/png;base64,YQ==");
-  assert.equal(JSON.parse(req.init.body).model, "deepseek-flash");
+  const vision = JSON.parse(req.init.body);
+  assert.equal(vision.model, "deepseek-flash");
+  assert.ok(vision.max_tokens >= 1024);
+  assert.deepEqual(Object.keys(vision).sort(), ["max_tokens", "messages", "model", "temperature"]);
+});
+
+await check("推理把额度用完、正文为空时不写备注，并记下失败次数", async () => {
+  const box = env({ DEEPSEEK_API_KEY: "secret-key" });
+  await box.FILES.put("studio/pose/p0", PNG, { httpMetadata: { contentType: "image/png" } });
+  await box.FILES.put("studio/pose/p1", PNG, { httpMetadata: { contentType: "image/png" } });
+  await box.FILES.put(
+    "studio/manifest.json",
+    JSON.stringify({
+      fallbackId: "p0",
+      poses: [
+        { id: "p0", note: "已经写过" },
+        { id: "p1", note: "" },
+      ],
+    }),
+  );
+  const result = await lookUnlabeled(box, async () => {
+    return new Response(
+      JSON.stringify({
+        choices: [{ finish_reason: "length", message: { content: "", reasoning_content: "thinking" } }],
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.notes.length, 0);
+  assert.equal(result.failed, 1);
+  const saved = JSON.parse(new TextDecoder().decode(box.FILES.store.get("studio/manifest.json").bytes));
+  assert.equal(saved.poses[0].note, "已经写过");
+  assert.equal(saved.poses[1].note, "");
 });
 
 await check("上传和读取不接收路径穿越，头像不能选动作图", async () => {

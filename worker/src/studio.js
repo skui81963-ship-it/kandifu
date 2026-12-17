@@ -223,7 +223,8 @@ export function visionRequest(env, dataUrl) {
       body: JSON.stringify({
         model: env.DEEPSEEK_VISION_MODEL || "deepseek-flash",
         temperature: 0.4,
-        max_tokens: 200,
+        // deepseek-flash 会先把额度用在 reasoning_content 上。200 时正文经常是空的。
+        max_tokens: 2048,
         messages: [
           {
             role: "user",
@@ -240,10 +241,11 @@ export function visionRequest(env, dataUrl) {
 
 // 只看还没有备注的图。已有她写过的句子就不再覆盖。没有钥匙就不调用。
 export async function lookUnlabeled(env, fetchImpl = fetch) {
-  if (!env || !env.FILES) return { ok: false, skipped: "no_store", notes: [] };
-  if (!env.DEEPSEEK_API_KEY) return { ok: false, skipped: "no_key", notes: [] };
+  if (!env || !env.FILES) return { ok: false, skipped: "no_store", notes: [], failed: 0 };
+  if (!env.DEEPSEEK_API_KEY) return { ok: false, skipped: "no_key", notes: [], failed: 0 };
   const manifest = await loadManifest(env);
   const notes = [];
+  let failed = 0;
   for (const pose of manifest.poses) {
     if (pose.note) continue;
     const obj = await env.FILES.get("studio/pose/" + pose.id);
@@ -254,19 +256,26 @@ export async function lookUnlabeled(env, fetchImpl = fetch) {
     let content = "";
     try {
       const res = await fetchImpl(req.url, req.init);
-      if (!res.ok) continue;
+      if (!res.ok) {
+        failed += 1;
+        continue;
+      }
       const data = await res.json();
       content = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
     } catch {
+      failed += 1;
       continue;
     }
     const note = clipNote(content);
-    if (!note) continue;
+    if (!note) {
+      failed += 1;
+      continue;
+    }
     pose.note = note;
     notes.push({ id: pose.id, note });
   }
   if (notes.length) await saveManifest(env, manifest);
-  return { ok: true, skipped: "", notes };
+  return { ok: true, skipped: "", notes, failed };
 }
 
 function parseFilePath(pathname) {
