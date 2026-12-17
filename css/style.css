@@ -633,6 +633,7 @@ code {
     -webkit-backdrop-filter: blur(20px) saturate(1.4);
     backdrop-filter: blur(20px) saturate(1.4);
   }
+  #page-chat .console { margin: 10px 12px 0; background: rgba(255, 252, 247, 0.72); }
   #page-chat .messages { padding: 14px 16px 8px; }
   #page-chat .msg-col { max-width: 88%; }
   #page-chat .bubble {
@@ -1381,6 +1382,30 @@ code {
   color: var(--muted);
   font-size: 12px;
 }
+
+/* 她的操作台：只显示现在的情况，不放派任务的按钮。 */
+.console {
+  margin: 8px 14px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(255, 252, 247, 0.78);
+}
+.console-kicker {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 0.95rem;
+  letter-spacing: 0.06em;
+}
+.console-line,
+.console-state p {
+  margin: 4px 0 0;
+  color: var(--ink, #3d342c);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+.console-state p { color: var(--muted); }
+.glance-note { color: var(--gold-deep); }
 
 /* 学习页「专注」 */
 .focus-now {

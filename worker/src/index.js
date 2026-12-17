@@ -11,6 +11,7 @@ import { runTick } from "./proactive.js";
 import { handleAgentJobs, cleanupAgentJobs } from "./agentjobs.js";
 import { handleAgentFiles, cleanupAgentFiles } from "./agentfiles.js";
 import { commitChatTurn, handleMind, prepareMindContext, runNightlyDream } from "./mindstore.js";
+import { handleGlance, runGlance } from "./glancestore.js";
 import { createSpeechGate } from "./mind.js";
 import {
   buildGeminiBody,
@@ -814,6 +815,8 @@ export default {
     if (fitness) return fitness;
     const mind = await handleMind(request, env, url, origin, json);
     if (mind) return mind;
+    const glance = await handleGlance(request, env, url, origin, json);
+    if (glance) return glance;
     const v2 = await handleV2(request, env, url, origin, json);
     if (v2) return v2;
     // 手机远程的文件回传：电脑上传（/bridge/jobs/<id>/files）、手机换链接（/api/agent/files/<id>/link）、下载（/files/<id>）。
@@ -837,5 +840,7 @@ export default {
     ctx.waitUntil(cleanupAgentFiles(env, now).catch((err) => console.log("agent files cleanup", err && err.message)));
     // 每晚当地时间 3 点那一小时整理一次。没有 DeepSeek 钥匙就跳过，不影响提醒。
     ctx.waitUntil(runNightlyDream(env, now).catch((err) => console.log("dream", err && err.message)));
+    // 她自己攒想动的劲。不是钟点任务。电脑没开着或花费到顶时不会去看，也不改做梦。
+    ctx.waitUntil(runGlance(env, now).catch((err) => console.log("glance", err && err.message)));
   },
 };

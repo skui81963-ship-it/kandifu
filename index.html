@@ -12,8 +12,8 @@
     <link rel="manifest" href="manifest.webmanifest" />
     <!-- 主屏幕图标（可选）：把 180x180 的 PNG 放到 assets/apple-touch-icon.png。没有这个文件也能用，只是图标会是网页截图。 -->
     <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
-    <title>AI 学习搭档</title>
-    <meta name="description" content="一个空白的 AI 学习搭档。角色由你自己导入的角色卡决定。" />
+    <title>她的操作台</title>
+    <meta name="description" content="她接触这个世界的网页。看不看、看什么由她自己定。角色由你自己导入的角色卡决定。" />
     <link rel="icon" href="assets/placeholder.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -51,7 +51,7 @@
         <img id="avatar" class="avatar" src="assets/placeholder.svg" alt="" />
         <div class="who">
           <h1 id="buddy-name">AI 学习搭档</h1>
-          <p id="buddy-sub">还没有角色卡，现在是中立的学习搭档</p>
+          <p id="buddy-sub">她的操作台。还没有角色卡，不另编性格。</p>
         </div>
         <p id="status" class="status" aria-live="polite">准备好了</p>
         <button id="journal" class="gear journal-btn" type="button" aria-label="打开记忆和笔记" aria-expanded="false" aria-controls="page-records" title="记忆与笔记">记</button>
@@ -81,6 +81,13 @@
         <section id="page-chat" class="page">
           <!-- 手机版：把手。往下拖或点一下，把对话框和底栏一起藏起来，只看立绘；电脑版不显示。 -->
           <button id="card-handle" class="card-handle" type="button" aria-controls="page-chat" aria-expanded="true" aria-label="收起对话框"></button>
+          <section id="console" class="console" aria-label="她的操作台">
+            <p class="console-kicker">她的操作台</p>
+            <p class="console-line">网页是她接触这个世界的介质。看不看、看什么由她自己定。</p>
+            <div id="console-state" class="console-state">
+              <p>正在看现在的情况…</p>
+            </div>
+          </section>
           <div id="messages" class="messages" aria-live="polite"></div>
           <div id="attach-preview" class="attach-preview" hidden></div>
           <form id="composer" class="composer">
@@ -422,6 +429,7 @@
     <script src="js/cloud.js"></script>
     <script src="js/image.js"></script>
     <script src="js/app.js"></script>
+    <script src="js/console.js"></script>
     <script src="js/agent-remote.js"></script>
     <script src="js/tts.js"></script>
     <script src="js/fitness.js"></script>

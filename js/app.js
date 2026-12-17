@@ -697,6 +697,12 @@ function messageNode(message) {
     bubble.appendChild(undo);
   }
   col.appendChild(bubble);
+  if (message.kind === "glance") {
+    const mark = document.createElement("div");
+    mark.className = "time glance-note";
+    mark.textContent = "看完想说的 · 暂定先出现在这个聊天里";
+    col.appendChild(mark);
+  }
   const time = document.createElement("div");
   time.className = "time";
   time.textContent = clock(message.createdAt);
@@ -773,7 +779,7 @@ function renderChat() {
   if (!state.messages.length) {
     const empty = document.createElement("p");
     empty.className = "empty";
-    empty.textContent = "还没有消息。先打个招呼吧。";
+    empty.textContent = "还没有消息。你跟她说的话，还有她看完想说的，都在这里。";
     box.appendChild(empty);
     return;
   }
@@ -1474,11 +1480,11 @@ function applyBuddy() {
   document.getElementById("buddy-name").textContent = name;
   const sub = document.getElementById("buddy-sub");
   if (card && card.name) {
-    sub.textContent = card.userName ? "陪伴 " + card.userName + " 学习" : "你的学习搭档";
-    document.title = card.name + " · AI 学习搭档";
+    sub.textContent = card.userName ? "她的操作台 · 陪伴 " + card.userName : "她的操作台";
+    document.title = card.name + " · 操作台";
   } else {
-    sub.textContent = "还没有角色卡，现在是中立的学习搭档";
-    document.title = "AI 学习搭档";
+    sub.textContent = "她的操作台。还没有角色卡，不另编性格。";
+    document.title = "她的操作台";
   }
   const src = StudyCard.avatarSrc(card);
   // 学习专注中、又放了专注立绘时，换成那张；没放就还是平时这张。头像不跟着换。
@@ -2284,7 +2290,7 @@ function receiveInbox(messages) {
       role: "assistant",
       content: item.text,
       createdAt: item.createdAt || Date.now(),
-      kind: item.kind === "reminder" ? "reminder" : "proactive",
+      kind: item.kind === "reminder" ? "reminder" : item.kind === "glance" ? "glance" : "proactive",
       sources: [],
     });
     added += 1;

@@ -177,5 +177,9 @@ const StudyApi = (() => {
     return agentJobCall(url, accessCode, "/api/mind/restore", "POST", { date });
   }
 
-  return { chat, health, bridgeToken, bridgeStart, bridgeJob, agentJobCreate, agentJobGet, agentJobCancel, agentFileLink, mindState, mindRestore };
+  function glanceState(url, accessCode) {
+    return agentJobCall(url, accessCode, "/api/glance");
+  }
+
+  return { chat, health, bridgeToken, bridgeStart, bridgeJob, agentJobCreate, agentJobGet, agentJobCancel, agentFileLink, mindState, mindRestore, glanceState };
 })();
