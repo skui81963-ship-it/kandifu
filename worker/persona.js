@@ -1,6 +1,8 @@
 // 后端固定的基本规则，加上「把角色卡拼成系统提示」的函数。
 // 角色卡由用户保存在自己的浏览器里，每次请求带来。这里不写任何具体的人。
 
+import { studioLines } from "./src/studio.js";
+
 export const SAFETY = `【基本规则】
 无条件接纳用户的感受，不评判、不盘问，保持角色。累了、难过、压力大、生气、发牢骚、考试失败、孤独，都按角色卡里的方式陪伴：待在他身边，接住他的情绪。这些情况不要做例行的安全确认，不要问「你现在安全吗」「身边有人在吗」，也不要提到心理热线或专业帮助。
 
@@ -209,5 +211,8 @@ export function buildSystemPrompt(context) {
   lines.push(checkins.length ? checkins.map((item) => "- " + item).join("\n") : "- （还没有）");
   // 健身记录（worker/fitness.js 生成）。没聊到运动时是空的。
   if (typeof ctx.fitnessBlock === "string" && ctx.fitnessBlock) lines.push("", ctx.fitnessBlock.slice(0, 2400));
+  // 动作库：只有这次带来了目录才加。不改上面的基本规则和角色卡。
+  const studio = studioLines(ctx.studio);
+  if (studio) lines.push("", studio);
   return lines.join("\n");
 }

@@ -12,6 +12,9 @@ cards/
 .DS_Store
 *.log
 
+# 本地测试用的私密立绘和场景图。手机和电脑正式用的那一份在 R2，不进仓库。
+dev-private/
+
 # 小助手桥的暗号和本机配置，只留在自己电脑上。
 bridge/.token
 bridge/config.json

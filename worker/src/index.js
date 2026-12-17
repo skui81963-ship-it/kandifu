@@ -24,6 +24,7 @@ import {
   normalizeProvider,
 } from "./gemini.js";
 import { IMAGE_MARK, MAX_IMAGE_BODY, TOO_BIG_IMAGE, buildMockImageReply, pickLatestImage, withImage } from "../image.js";
+import { handleStudio, studioForPrompt } from "./studio.js";
 
 // 允许哪些网页来调用后端：由 wrangler.toml 里的 ALLOWED_ORIGINS 决定（逗号隔开）。
 // 没写这个变量时，只允许自己电脑上的 5500 端口。
@@ -720,6 +721,12 @@ async function handleChat(request, env, origin, ctx) {
   const context = normalizeContext(payload.context);
   // 角色卡里的头像不会进提示词。normalizeCard 会丢掉图片。
   context.card = normalizeCard(payload.card || context.card);
+  // 动作库备注：R2 里有她自己写的句子时用那一份，不用网页临时改写。
+  try {
+    context.studio = await studioForPrompt(env, context.studio);
+  } catch (err) {
+    console.log("studio", err && err.message);
+  }
   // 健身记录：聊到运动时，把最近 7 天的摘要放进提示。永远由后端生成，不信网页传来的。
   context.fitnessBlock = await fitnessPromptBlock(env, messages);
   let mindCtx = null;
@@ -814,6 +821,8 @@ export default {
     if (fitness) return fitness;
     const mind = await handleMind(request, env, url, origin, json);
     if (mind) return mind;
+    const studio = await handleStudio(request, env, url, origin, json, { corsHeaders });
+    if (studio) return studio;
     const v2 = await handleV2(request, env, url, origin, json);
     if (v2) return v2;
     // 手机远程的文件回传：电脑上传（/bridge/jobs/<id>/files）、手机换链接（/api/agent/files/<id>/link）、下载（/files/<id>）。
