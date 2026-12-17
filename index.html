@@ -205,7 +205,7 @@
           <div class="page-intro">
             <button id="settings-close" class="close-btn" type="button" aria-label="收起设置">×</button>
             <h2 id="settings-title" title="连点三次">设置</h2>
-            <p>角色卡、地址和备份都在这台浏览器里。钥匙不在这儿。</p>
+            <p>地址、口令和备份都在这台浏览器里。填了口令以后，角色卡还会存一份到私有存储。钥匙不在这儿。</p>
           </div>
           <div class="scroll inset">
             <div class="stack settings-block desktop-records-entry">
@@ -242,7 +242,7 @@
 
             <form id="card-form" class="stack">
               <h3>角色卡</h3>
-              <p class="hint">不导入卡片时，搭档是中立的。卡片只保存在这台浏览器，不会写进公开仓库。</p>
+              <p class="hint">不导入卡片时，搭档是中立的。填了访问口令后，角色卡会存到私有存储，电脑和手机打开是同一张。卡片不会写进公开仓库。</p>
               <img id="card-preview" class="card-preview" src="assets/placeholder.svg" alt="" />
               <label class="btn ghost file-btn">
                 选择头像
@@ -273,6 +273,7 @@
                 </label>
               </div>
               <button class="btn danger" type="button" id="card-remove">移除角色卡</button>
+              <p id="card-sync-note" class="hint" hidden></p>
             </form>
 
             <form id="settings-form" class="stack settings-block">

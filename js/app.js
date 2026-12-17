@@ -2060,6 +2060,7 @@ function bind() {
       fillCardForm();
       toast("角色卡已保存在这台浏览器");
       syncPersonaQuietly(true);
+      syncCardToCloud();
     } catch (err) {
       toast(err.message || "没保存成");
     }
@@ -2105,6 +2106,7 @@ function bind() {
       fillCardForm();
       toast("角色卡已导入");
       syncPersonaQuietly(true);
+      syncCardToCloud();
     } catch (err) {
       toast(err.message || "这个角色卡读不了");
     }
@@ -2115,15 +2117,24 @@ function bind() {
       toast("现在本来就没有角色卡");
       return;
     }
-    const ok = confirm("只删除这台浏览器里的角色卡。聊天、专注记录和笔记还在。确定吗？");
+    const ok = confirm("删掉这台浏览器里的角色卡。填了访问口令的话，私有存储里的那一份也会删掉。聊天、专注记录和笔记还在。确定吗？");
     if (!ok) return;
     StudyCard.remove();
     pendingAvatar = null;
     rewriteTodayGreeting();
     fillCardForm();
     toast("角色卡已移除");
+    setCardSyncNote("");
     // 卡没了，云端那份也删掉，她就不会再用旧人设主动发消息。
     KandifuCloud.deletePersona().catch(() => {});
+    if (accessCode() && workerBase()) {
+      KandifuCloud.removeCard()
+        .then(() => setCardSyncNote("云端的角色卡已移除。"))
+        .catch(() => {
+          setCardSyncNote("云端的角色卡没删掉。");
+          toast("云端的角色卡没删掉");
+        });
+    }
   });
 
   document.getElementById("settings-form").addEventListener("submit", (event) => {
@@ -2135,6 +2146,7 @@ function bind() {
     persist();
     toast("设置已保存");
     refreshStatus();
+    pullSharedCard();
   });
 
   // 对话框透明度：拖的时候实时变，松手存起来。
@@ -2518,12 +2530,67 @@ function bindCloud() {
   );
 }
 
-function bootCloud() {
+async function bootCloud() {
   KandifuCloud.init({ base: workerBase, code: accessCode, onInbox: receiveInbox });
   if (!workerBase() || !accessCode()) return;
-  // 每次打开都告诉后端现在的时区，并顺手同步一次人设（已有角色卡的人升级后就会自动上传）。
+  // 每次打开都告诉后端现在的时区。先读私有角色卡，再同步人设，免得用人设盖住别的设备刚改的卡。
   KandifuCloud.savePrefs({}).catch(() => {});
+  await pullSharedCard();
   syncPersonaQuietly(false);
+}
+
+function setCardSyncNote(text) {
+  const el = document.getElementById("card-sync-note");
+  if (!el) return;
+  el.textContent = text || "";
+  el.hidden = !text;
+}
+
+// 私有存储里的卡没有头像。同一张卡回来时，留下这台浏览器已经有的头像。
+function withLocalAvatar(card) {
+  const local = StudyCard.load();
+  if (!card || card.avatar || !local || !local.avatar || local.name !== card.name) return card;
+  return { ...card, avatar: local.avatar };
+}
+
+function applySharedCard(card) {
+  if (card) StudyCard.save(withLocalAvatar(card));
+  else StudyCard.remove();
+  pendingAvatar = null;
+  rewriteTodayGreeting();
+  fillCardForm();
+  applyBuddy();
+  renderChat();
+}
+
+// 打开页面或刚保存访问口令时，用私有存储里的那张卡。没读到就不动这台浏览器里的卡。
+async function pullSharedCard() {
+  if (!workerBase() || !accessCode()) return;
+  try {
+    const data = await KandifuCloud.fetchCard();
+    if (!data || typeof data !== "object" || !("card" in data)) return;
+    applySharedCard(data.card || null);
+  } catch (err) {
+    console.warn("角色卡没读到", err && err.message);
+  }
+}
+
+// 保存或导入之后，把规范化的卡放进私有存储。没填口令就不传。
+async function syncCardToCloud() {
+  if (!accessCode() || !workerBase()) {
+    setCardSyncNote("");
+    return;
+  }
+  const card = StudyCard.forRequest(currentCard());
+  if (!card) return;
+  try {
+    await KandifuCloud.saveCard(card);
+    setCardSyncNote("角色卡已同步，其他设备会用同一张。");
+  } catch (err) {
+    setCardSyncNote("角色卡没同步上，这台浏览器里的还在。");
+    toast("角色卡没同步上");
+    console.warn("角色卡没同步上", err && err.message);
+  }
 }
 
 function renderAll() {
