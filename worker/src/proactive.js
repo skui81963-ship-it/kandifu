@@ -2,6 +2,8 @@
 // 她说的话由 Grok 现写；写不出来就用保底的一句。
 
 import { buildSystemPrompt } from "../persona.js";
+import { prepareMindContext, noteRecall } from "./mindstore.js";
+import { stripActions } from "./mind.js";
 import { decide, describeLocal, nextRepeat, HOUR, inQuiet, localParts, normalizePrefs } from "./schedule.js";
 import { focusActive, focusDecision, claimCheer, setFocus } from "./focus.js";
 import {
@@ -57,7 +59,7 @@ function outputText(data) {
 }
 
 export function cleanReply(text) {
-  return String(text || "")
+  return stripActions(String(text || ""))
     .replace(/\[\[[\s\S]*?\]\]/g, "")
     .replace(/^["“「]+|["”」]+$/g, "")
     .replace(/\n{3,}/g, "\n\n")
@@ -70,11 +72,20 @@ export async function writeMessage(env, kind, persona, prefs, now, info = {}) {
   const local = describeLocal(now, prefs.tz);
   const fallback = kind === "reminder" ? `⏰ ${info.text}` : FALLBACK[kind] || "";
   if (!env.XAI_API_KEY) return `[演示] ${fallback || (kind === "focus" ? "（这里是学习专注时她的加油，真模型会按角色卡来写）" : "")}`;
+  let mindBlock = "";
+  let recallIds = [];
+  try {
+    const prepared = await prepareMindContext(env, now);
+    mindBlock = prepared.block;
+    recallIds = prepared.recallIds;
+  } catch (err) {
+    console.log("mind", err && err.message);
+  }
   const system = buildSystemPrompt({
     card: persona && persona.card,
-    memories: persona && persona.memories,
     notes: persona && persona.notes,
     now: local + `（${prefs.tz}）`,
+    mindBlock,
   });
   const recent = ((persona && persona.recent) || []).map((m) => ({ role: m.role, content: m.content }));
   const body = {
@@ -101,7 +112,15 @@ export async function writeMessage(env, kind, persona, prefs, now, info = {}) {
       console.log("xai status", res.status);
       return fallback;
     }
-    return cleanReply(outputText(await res.json())) || fallback;
+    const text = cleanReply(outputText(await res.json())) || fallback;
+    if (text) {
+      try {
+        await noteRecall(env, recallIds, now);
+      } catch (err) {
+        console.log("mind", err && err.message);
+      }
+    }
+    return text;
   } catch (err) {
     console.log("xai error", err && err.message);
     return fallback;

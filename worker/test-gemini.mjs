@@ -150,7 +150,8 @@ await check("系统提示：和 Grok 那条路是同一个 buildSystemPrompt 的
   await withFetch([sse(textChunk("好"), stop())], async (calls) => {
     await (await chat({ messages: msgs, provider: "gemini", context, card: { name: "坎荻芙" } }, geminiEnv)).text();
     const sent = calls[0].body.systemInstruction.parts[0].text;
-    assert.match(sent, /乌龙茶/);
+    assert.doesNotMatch(sent, /乌龙茶/);
+    assert.match(sent, /从现在开始可以认识世界/);
     assert.match(sent, /坎荻芙/);
   });
   // 同样的输入走 Grok，系统提示完全一样

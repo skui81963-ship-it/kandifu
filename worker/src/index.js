@@ -10,6 +10,8 @@ import { pushReady } from "./push.js";
 import { runTick } from "./proactive.js";
 import { handleAgentJobs, cleanupAgentJobs } from "./agentjobs.js";
 import { handleAgentFiles, cleanupAgentFiles } from "./agentfiles.js";
+import { commitChatTurn, handleMind, prepareMindContext, runNightlyDream } from "./mindstore.js";
+import { createSpeechGate } from "./mind.js";
 import {
   buildGeminiBody,
   classifyGeminiError,
@@ -320,15 +322,50 @@ function chunkText(text, size) {
   return chunks.length ? chunks : [""];
 }
 
-function sseResponse(origin, run) {
+function sseResponse(origin, run, mindCtx) {
   const stream = new ReadableStream({
     async start(controller) {
       const encoder = new TextEncoder();
       const send = (obj) => {
         controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
       };
+      const gate = createSpeechGate();
+      const capture = { raw: "" };
+      let doneEvent = null;
+      // 动作括号和记忆球、心情标记在送出去之前拿掉。别的 [[标记]] 仍交给网页。
+      const speak = (event) => {
+        if (!event) return;
+        if (event.type === "reset") {
+          capture.raw = "";
+          gate.reset();
+          send(event);
+          return;
+        }
+        if (event.type === "delta") {
+          const text = String(event.text || "");
+          capture.raw += text;
+          const piece = gate.push(text);
+          if (piece) send({ type: "delta", text: piece });
+          return;
+        }
+        if (event.type === "done") {
+          doneEvent = event;
+          return;
+        }
+        send(event);
+      };
       try {
-        await run(send);
+        await run(speak);
+        const tail = gate.flush();
+        if (tail) send({ type: "delta", text: tail });
+        if (mindCtx && mindCtx.env) {
+          try {
+            await commitChatTurn(mindCtx.env, capture.raw, mindCtx.recallIds, Date.now());
+          } catch (err) {
+            console.log("mind", err && err.message);
+          }
+        }
+        if (doneEvent) send(doneEvent);
       } catch (err) {
         const message = err && err.message ? err.message : "回复中断了。";
         send({ type: "error", error: message });
@@ -517,7 +554,7 @@ async function relayUpstream(upstream, send, model) {
 
 // 先连上 xAI，确认没有报错，再开始往浏览器里推字。
 // 这样钥匙失效时，网页能拿到明确的 JSON 错误，而不是一条半截的流。
-async function openLive(messages, context, env, origin, toolResult, image) {
+async function openLive(messages, context, env, origin, toolResult, image, mindCtx) {
   const body = {
     // 看图默认也用 grok-4.7（官方文档里它支持图片输入）。想换成别的看图模型，设 XAI_VISION_MODEL。
     model: (image && env.XAI_VISION_MODEL) || env.XAI_MODEL || "grok-4.7",
@@ -561,7 +598,7 @@ async function openLive(messages, context, env, origin, toolResult, image) {
     const detail = safeDetail(await upstream.text(), env.XAI_API_KEY);
     return json({ error: "暂时联系不上 xAI。", detail }, 502, origin);
   }
-  return sseResponse(origin, (send) => relayUpstream(upstream, send, body.model));
+  return sseResponse(origin, (send) => relayUpstream(upstream, send, body.model), mindCtx);
 }
 
 // ---- Gemini：和上面 Grok 那条路并排，人设、记忆、看图、派活都一样，只是换了模型 ----
@@ -609,7 +646,7 @@ async function relayGemini(upstream, send, env) {
   });
 }
 
-async function openGemini(request, messages, context, env, origin, toolResult, image) {
+async function openGemini(request, messages, context, env, origin, toolResult, image, mindCtx) {
   if (!geminiReady(env)) {
     // 选了 Gemini 却没有钥匙：明说，不悄悄改成演示回复。
     return json(
@@ -639,7 +676,7 @@ async function openGemini(request, messages, context, env, origin, toolResult, i
     } catch {
       return json({ error: "联系 Gemini 失败了。等一下再试。" }, 502, origin);
     }
-    if (upstream.ok) return sseResponse(origin, (send) => relayGemini(upstream, send, env));
+    if (upstream.ok) return sseResponse(origin, (send) => relayGemini(upstream, send, env), mindCtx);
     const text = await upstream.text();
     const classified = classifyGeminiError(upstream.status, text, env);
     last = { classified, text };
@@ -685,6 +722,14 @@ async function handleChat(request, env, origin, ctx) {
   context.card = normalizeCard(payload.card || context.card);
   // 健身记录：聊到运动时，把最近 7 天的摘要放进提示。永远由后端生成，不信网页传来的。
   context.fitnessBlock = await fitnessPromptBlock(env, messages);
+  let mindCtx = null;
+  try {
+    const prepared = await prepareMindContext(env, Date.now());
+    context.mindBlock = prepared.block;
+    mindCtx = { env, recallIds: prepared.recallIds };
+  } catch (err) {
+    console.log("mind", err && err.message);
+  }
   // 第二版：记下他最后说话的时间，并刷新云端人设。放到后台做，不拖慢回复。
   if (env.DB && ctx && ctx.waitUntil) {
     ctx.waitUntil(afterChat(env, payload, messages, context, Date.now()).catch((err) => console.log("afterChat", err && err.message)));
@@ -699,10 +744,10 @@ async function handleChat(request, env, origin, ctx) {
   // 演示模式：请求里明说 mock，或者选了 Grok 却没有 Grok 的钥匙。选了 Gemini 但没钥匙不会悄悄变演示，见 openGemini。
   const useMock = payload.mock === true || (provider === "grok" && !env.XAI_API_KEY);
   if (useMock) {
-    return sseResponse(origin, (send) => streamMock({ messages, context, card: context.card, toolResult, hasImage: Boolean(image) }, env, send));
+    return sseResponse(origin, (send) => streamMock({ messages, context, card: context.card, toolResult, hasImage: Boolean(image) }, env, send), mindCtx);
   }
-  if (provider === "gemini") return openGemini(request, messages, context, env, origin, toolResult, image);
-  return openLive(messages, context, env, origin, toolResult, image);
+  if (provider === "gemini") return openGemini(request, messages, context, env, origin, toolResult, image, mindCtx);
+  return openLive(messages, context, env, origin, toolResult, image, mindCtx);
 }
 
 export default {
@@ -767,6 +812,8 @@ export default {
     }
     const fitness = await handleFitness(request, env, url, origin, json);
     if (fitness) return fitness;
+    const mind = await handleMind(request, env, url, origin, json);
+    if (mind) return mind;
     const v2 = await handleV2(request, env, url, origin, json);
     if (v2) return v2;
     // 手机远程的文件回传：电脑上传（/bridge/jobs/<id>/files）、手机换链接（/api/agent/files/<id>/link）、下载（/files/<id>）。
@@ -788,5 +835,7 @@ export default {
     ctx.waitUntil(cleanupAgentJobs(env, now).catch((err) => console.log("agent cleanup", err && err.message)));
     // 超过 7 天的回传文件：先删 R2 里的，再删记录。
     ctx.waitUntil(cleanupAgentFiles(env, now).catch((err) => console.log("agent files cleanup", err && err.message)));
+    // 每晚当地时间 3 点那一小时整理一次。没有 DeepSeek 钥匙就跳过，不影响提醒。
+    ctx.waitUntil(runNightlyDream(env, now).catch((err) => console.log("dream", err && err.message)));
   },
 };
