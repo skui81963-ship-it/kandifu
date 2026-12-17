@@ -26,6 +26,10 @@
 # 夜里做梦（worker/src/mindstore.js）：DeepSeek 只整理记忆，不对他说话。钥匙只放 Secret：
 #   npx wrangler secret put DEEPSEEK_API_KEY
 # 没放钥匙时，当晚的整理会跳过并记一笔，聊天不受影响。不要把钥匙写进仓库。
+# 她自己去看（worker/src/glancestore.js）如果要花钱，也只用这把已经放在 Secret 里的 DEEPSEEK_API_KEY，不另写钥匙。
+# 没有这把钥匙，她可以攒想动的劲，但不会替她决定、也不会打开浏览器。
+# 花费封顶默认每月 30，单位暂按以前把「预算30」读成元。他没有为这件事确认过金额或币种。
+# 想改这个暂定数字再部署时，可以加一行 GLANCE_CAP_YUAN = "30"（这不是秘密）。写成 0 就不再花钱去看。
 # 做梦前把心情、对他的印象和记忆球抄到已有的 R2（FILES）里，前缀 mind/savepoints/，只留最近 7 天。
 # 建表：npx wrangler d1 migrations apply kandifu-db --remote（worker/migrations/0007_mind.sql）
 # 这一步等他说可以上线再做。

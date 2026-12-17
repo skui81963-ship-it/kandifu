@@ -11,6 +11,7 @@ import { Readable } from "node:stream";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isGlanceTask, performGlance } from "./glance.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const LOCAL_PAGE_ORIGIN_RE = /^http:\/\/(127\.0\.0\.1|localhost):\d+$/;
@@ -659,7 +660,7 @@ export function createBridge(config, token, { startAgentImpl = startAgent } = {}
 
 // ---- 手机远程：去线上 Worker 的信箱取任务 ----
 // 信箱里只有手机上点过「确认」的任务。取到后和本机网页派的活走同一条路（同样的检查、同样的 Cherry / 命令）。
-export function createRemotePoller(config, server, { fetchImpl = fetch, log = console.log, waitMs = 500 } = {}) {
+export function createRemotePoller(config, server, { fetchImpl = fetch, log = console.log, waitMs = 500, platform = process.platform, spawnImpl = spawn } = {}) {
   const remote = config.remote || {};
   const base = remote.workerUrl;
   const status = server.remoteStatus || (server.remoteStatus = { configured: true, lastOkAt: null, lastError: null });
@@ -794,6 +795,16 @@ export function createRemotePoller(config, server, { fetchImpl = fetch, log = co
       lastLogged = "";
       const item = claimed.data && claimed.data.job;
       if (!item) return { job: null };
+      if (isGlanceTask(item.task)) {
+        log("她要在这台电脑上打开浏览器看一看。");
+        const outcome = await performGlance(item.task, { platform, spawnImpl, fetchImpl });
+        const posted = await call(`/bridge/jobs/${encodeURIComponent(item.id)}/result`, {
+          status: outcome.status === "done" ? "done" : "failed",
+          result: outcome,
+        });
+        log(`她看的这一眼已经送回（${outcome.status}）。`);
+        return { job: item.id, glance: true, result: outcome, posted: posted.status };
+      }
       log(`手机远程：收到一件事（${String(item.task).replace(/\s+/g, " ").slice(0, 40)}）`);
       const started = server.startTask(item.task, item.subdir);
       let result;
