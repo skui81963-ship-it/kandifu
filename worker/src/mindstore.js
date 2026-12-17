@@ -298,7 +298,7 @@ async function callDeepSeek(env, messages) {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: env.DEEPSEEK_MODEL || "deepseek-chat",
+        model: env.DEEPSEEK_MODEL || "deepseek-v4-pro",
         temperature: 0.4,
         max_tokens: 900,
         messages,
