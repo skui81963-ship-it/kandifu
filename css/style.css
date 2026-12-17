@@ -295,7 +295,7 @@ button:focus-visible {
 
 nav {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   border-top: 1px solid var(--line);
   background: rgba(255, 252, 247, 0.98);
   padding-bottom: env(safe-area-inset-bottom);
@@ -568,7 +568,7 @@ code {
     top: 20px;
     left: 24px;
     z-index: 5;
-    grid-template-columns: 1fr auto auto auto;
+    grid-template-columns: 1fr auto auto;
     gap: 12px;
     padding: 10px 12px 10px 18px;
     border-radius: 999px;
@@ -734,8 +734,8 @@ code {
 }
 
 /* ================= 手机版（窗口宽度小于 900px） =================
-   聊天页：上半屏立绘，下半屏一张对话卡片，最下面是四个标签。
-   学习 / 记忆 / 设置页：收起立绘和顶栏，沿用原来的版式。
+   聊天页：上半屏立绘，下半屏一张对话卡片，最下面是聊天和设置。
+   设置页：收起立绘和顶栏，沿用原来的版式。
    电脑版（900px 及以上）完全不受这一段影响。
    标准机 iPhone 14 Pro 393×852：立绘 46%（≈392px）、卡片上盖立绘 18px、
    输入区 60px、标签 49px + 底部安全区。安全区一律走 env()，不写死 59 / 34。 */
@@ -840,7 +840,8 @@ code {
   nav button {
     height: 49px;
     padding: 0;
-    font-size: 13px;
+    font-size: 15px;
+    letter-spacing: 0.16em;
   }
 
   /* ---------- 学习 / 记忆 / 设置：立绘和顶栏收起，页面从顶部铺满 ---------- */

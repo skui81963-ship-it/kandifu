@@ -60,7 +60,7 @@ const StudyStore = (() => {
   // 读备份或读抽屉时都走这里，免得缺字段把页面弄崩。
   function normalize(data) {
     if (!data || typeof data !== "object" || data.version !== 1) {
-      throw new Error("这不是学习搭档的备份（需要 version 为 1）。");
+      throw new Error("这不是可导入的备份（需要 version 为 1）。");
     }
     const settings = data.settings && typeof data.settings === "object" ? data.settings : {};
     return {

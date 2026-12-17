@@ -8,12 +8,12 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="学习搭档" />
+    <meta name="apple-mobile-web-app-title" content="聊天" />
     <link rel="manifest" href="manifest.webmanifest" />
     <!-- 主屏幕图标（可选）：把 180x180 的 PNG 放到 assets/apple-touch-icon.png。没有这个文件也能用，只是图标会是网页截图。 -->
     <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
-    <title>AI 学习搭档</title>
-    <meta name="description" content="一个空白的 AI 学习搭档。角色由你自己导入的角色卡决定。" />
+    <title>聊天</title>
+    <meta name="description" content="一个空白的聊天页面。角色由你自己导入的角色卡决定。" />
     <link rel="icon" href="assets/placeholder.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -61,21 +61,12 @@
       <header class="app-header">
         <img id="avatar" class="avatar" src="assets/placeholder.svg" alt="" />
         <div class="who">
-          <h1 id="buddy-name">AI 学习搭档</h1>
-          <p id="buddy-sub">还没有角色卡，现在是中立的学习搭档</p>
+          <h1 id="buddy-name">聊天</h1>
+          <p id="buddy-sub">还没有角色卡</p>
         </div>
         <p id="status" class="status" aria-live="polite">准备好了</p>
-        <button id="journal" class="gear journal-btn" type="button" aria-label="打开记忆和笔记" aria-expanded="false" aria-controls="page-records" title="记忆与笔记">记</button>
         <button id="gear" class="gear" type="button" aria-label="打开设置" aria-expanded="false" aria-controls="page-settings" title="设置">⚙</button>
       </header>
-
-      <!-- 学习专注中才出现：计时和「结束」。平时藏着，所以不专注时页面和以前一样。 -->
-      <div id="focus-pill" class="focus-pill" role="status" hidden>
-        <span class="focus-pill-dot" aria-hidden="true"></span>
-        <span>专注中</span>
-        <span id="focus-pill-clock" class="focus-pill-clock">0:00</span>
-        <button id="focus-pill-end" type="button">结束</button>
-      </div>
 
       <svg class="meander" viewBox="0 0 120 12" preserveAspectRatio="none" aria-hidden="true">
         <path
@@ -99,7 +90,7 @@
               <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3" /><circle cx="9" cy="10.5" r="1.6" /><path d="M21 16l-5-5-8 8" /></svg>
             </button>
             <input id="attach-input" type="file" accept="image/*" hidden />
-            <label class="sr" for="draft">跟学习搭档说</label>
+            <label class="sr" for="draft">说点什么</label>
             <textarea
               id="draft"
               rows="1"
@@ -111,96 +102,6 @@
           </form>
         </section>
 
-        <section id="page-study" class="page" hidden>
-          <div class="page-intro">
-            <h2>学习</h2>
-            <p>学习专注、打卡和笔记都在这里。</p>
-          </div>
-          <div class="seg" role="tablist">
-            <button type="button" class="active" data-study="focus">专注</button>
-            <button type="button" data-study="checkin">打卡</button>
-            <button type="button" data-study="notes">笔记</button>
-          </div>
-          <div class="scroll">
-            <div id="panel-focus">
-              <div id="focus-body" class="focus-body">
-                <div class="focus-now">
-                  <p id="focus-state" class="focus-state">现在没有在专注</p>
-                  <p id="focus-clock" class="focus-clock" hidden>0:00</p>
-                  <button id="focus-toggle" class="btn" type="button">开始专注</button>
-                  <p class="hint">也可以在聊天里跟她说要开始专注、或者学完了。</p>
-                </div>
-                <h3 class="focus-h">专注记录</h3>
-                <p id="focus-total" class="hint"></p>
-                <div id="focus-list" class="list"></div>
-                <details class="focus-cg">
-                  <summary>专注时的立绘</summary>
-                  <img id="focus-cg-preview" class="card-preview" src="assets/placeholder.svg" alt="" />
-                  <div class="row">
-                    <label class="btn ghost file-btn">
-                      选择图片
-                      <input id="focus-cg-file" type="file" accept="image/png,image/jpeg,image/webp" />
-                    </label>
-                    <button id="focus-cg-clear" class="btn ghost" type="button" hidden>不用了，用平时那张</button>
-                  </div>
-                  <p class="hint">图片只存在这台浏览器里，不会上传，也不会进公开仓库。没选时专注也用平时那张立绘。</p>
-                </details>
-              </div>
-            </div>
-            <div id="panel-checkin" hidden>
-              <form id="checkin-form" class="stack">
-                <label>
-                  今天学了什么
-                  <textarea id="checkin-text" maxlength="500" rows="3" placeholder="用一两句说完就好" required></textarea>
-                </label>
-                <div class="row">
-                  <button class="btn" type="submit">记下打卡</button>
-                  <button class="btn ghost" type="button" id="checkin-tell">记下并告诉搭档</button>
-                </div>
-              </form>
-              <div id="checkin-list" class="list"></div>
-            </div>
-            <div id="panel-notes" hidden>
-              <form id="note-form" class="stack">
-                <label>
-                  标题
-                  <input id="note-title" maxlength="40" required />
-                </label>
-                <label>
-                  要点
-                  <textarea id="note-body" maxlength="1000" rows="3" required></textarea>
-                </label>
-                <label>
-                  来源链接（可以空着）
-                  <input id="note-source" type="url" placeholder="https://" />
-                </label>
-                <button class="btn" type="submit">自己加一条笔记</button>
-              </form>
-              <div id="note-list" class="list"></div>
-            </div>
-          </div>
-          <div class="page-foot">
-            <button id="quiz" class="btn" type="button">考考我</button>
-          </div>
-        </section>
-
-        <section id="page-memory" class="page" hidden>
-          <div class="page-intro">
-            <h2>记忆</h2>
-            <p>这些是聊天里记下的事。记错了可以改，也可以删。</p>
-          </div>
-          <div id="memory-host" class="scroll">
-            <form id="memory-form" class="stack inset">
-              <label>
-                加一条要记住的
-                <input id="memory-text" maxlength="200" placeholder="例如：喜欢晚上画画" required />
-              </label>
-              <button class="btn" type="submit">记住</button>
-            </form>
-            <div id="memory-list" class="list scroll"></div>
-          </div>
-        </section>
-
         <section id="page-settings" class="page" hidden>
           <div class="page-intro">
             <button id="settings-close" class="close-btn" type="button" aria-label="收起设置">×</button>
@@ -208,15 +109,6 @@
             <p>角色卡、地址和备份都在这台浏览器里。钥匙不在这儿。</p>
           </div>
           <div class="scroll inset">
-            <div class="stack settings-block desktop-records-entry">
-              <h3>记忆与笔记</h3>
-              <p class="hint">电脑上可以在这里查看、修改和删除。数据和手机是同一份。</p>
-              <div class="row">
-                <button class="btn" type="button" id="open-memory">记忆</button>
-                <button class="btn ghost" type="button" id="open-notes">笔记</button>
-              </div>
-            </div>
-
             <div class="stack settings-block alpha-block">
               <h3>对话框</h3>
               <label for="card-alpha" class="alpha-head"><span>对话框透明度</span><output id="card-alpha-val" for="card-alpha">60%</output></label>
@@ -242,7 +134,7 @@
 
             <form id="card-form" class="stack">
               <h3>角色卡</h3>
-              <p class="hint">不导入卡片时，搭档是中立的。卡片只保存在这台浏览器，不会写进公开仓库。</p>
+              <p class="hint">不导入卡片时，没有特定角色。卡片只保存在这台浏览器，不会写进公开仓库。</p>
               <img id="card-preview" class="card-preview" src="assets/placeholder.svg" alt="" />
               <label class="btn ghost file-btn">
                 选择头像
@@ -263,7 +155,6 @@
               <label>捉弄时的称呼<input id="card-nick-teasing" maxlength="40" /></label>
               <label>安慰时的称呼<input id="card-nick-comfort" maxlength="40" /></label>
               <label>情绪支持<textarea id="card-support" maxlength="800" rows="3"></textarea></label>
-              <label>学习督促<textarea id="card-study" maxlength="800" rows="3"></textarea></label>
               <div class="row">
                 <button class="btn" type="submit">保存角色卡</button>
                 <button class="btn ghost" type="button" id="card-export">导出角色卡</button>
@@ -370,7 +261,7 @@
 
             <div class="stack settings-block">
               <h3>备份</h3>
-              <p class="hint">导出一个 JSON 文件，就是全部聊天、记忆、专注记录、打卡和笔记。换浏览器之前先导出。</p>
+              <p class="hint">导出一个 JSON 文件，就是这台浏览器里的聊天。换浏览器之前先导出。</p>
               <div class="row">
                 <button class="btn" type="button" id="export-data">导出</button>
                 <label class="btn ghost file-btn">
@@ -378,7 +269,7 @@
                   <input id="import-data" type="file" accept="application/json,.json" />
                 </label>
               </div>
-              <button class="btn danger" type="button" id="clear-data">清空聊天和学习记录</button>
+              <button class="btn danger" type="button" id="clear-data">清空聊天</button>
             </div>
 
             <div id="mind-panel" class="stack settings-block" hidden>
@@ -401,26 +292,10 @@
             </div>
           </div>
         </section>
-
-        <section id="page-records" class="page" hidden>
-          <div class="page-intro">
-            <button id="records-close" class="close-btn" type="button" aria-label="收起记忆和笔记">×</button>
-            <h2 id="records-heading">记忆</h2>
-            <p id="records-sub">这些是聊天里记下的事。记错了可以改，也可以删。</p>
-            <div id="records-tabs" class="seg records-seg" role="tablist">
-              <button type="button" class="active" data-records="memory">记忆</button>
-              <button type="button" data-records="notes">笔记</button>
-              <button type="button" data-records="focus">专注</button>
-            </div>
-          </div>
-          <div id="records-body" class="scroll inset"></div>
-        </section>
       </main>
 
       <nav id="nav" aria-label="页面">
         <button type="button" data-page="chat" class="active">聊天</button>
-        <button type="button" data-page="study">学习</button>
-        <button type="button" data-page="memory">记忆</button>
         <button type="button" data-page="settings">设置</button>
       </nav>
       <div id="toast" class="toast" role="status" aria-live="polite"></div>
