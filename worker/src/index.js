@@ -1,4 +1,4 @@
-// 学习搭档的后端入口。
+// 聊天后端入口。
 // 浏览器把聊天和角色卡发到这里。钥匙只在服务器上，用来问 xAI。
 // 没有钥匙时自动走演示模式，方便在自己电脑上看界面。
 
@@ -195,7 +195,7 @@ function normalizeContext(value) {
 function mockNames(payload) {
   const card = normalizeCard(payload.card || (payload.context && payload.context.card));
   return {
-    name: (card && card.name) || "学习搭档",
+    name: (card && card.name) || "",
     user: (card && card.userName) || "你",
   };
 }
@@ -247,6 +247,7 @@ export function buildMockReply(payload) {
   const intent = payload.context && payload.context.intent;
   const { name, user } = mockNames(payload);
   const hello = user === "你" ? "你好" : user;
+  const intro = name ? `${hello}，我是${name}。` : `${hello}。`;
 
   // 演示：学习专注模式（中性文字，真回复由模型按角色卡来说）。
   const focus = payload.context && payload.context.focus;
@@ -269,7 +270,7 @@ export function buildMockReply(payload) {
     return "先别急，我们一行一行看。\n\n先看报错里的文件名和行号。很多时候，是上一句没写完。把报错原文贴过来。";
   }
   if (/早安|早上好/.test(text)) {
-    return `${hello}，早上好。我是${name}。吃早饭了没？吃完我们再看一小块。`;
+    return `${hello}，早上好。${name ? "我是" + name + "。" : ""}吃早饭了没？`;
   }
   // 演示「提醒」：在本地时间上加 2 分钟，按真回复的格式写标记。
   if (/提醒我/.test(text)) {
@@ -289,7 +290,7 @@ export function buildMockReply(payload) {
   }
   if (/什么是|讲讲|怎么|HTML|CSS|JavaScript|网页/.test(text)) {
     return [
-      `${hello}，我是${name}。我们用一家小店来理解。`,
+      `${intro}我们用一家小店来理解。`,
       "",
       "HTML 是货架和商品，负责「这里有什么」。CSS 是装修和灯光，负责「好不好看」。JavaScript 是店员，负责「你一按它就动」。",
       "",
@@ -300,7 +301,7 @@ export function buildMockReply(payload) {
       "[[note:前端三件套|HTML 管结构，CSS 管样子，JavaScript 管行为。小店：货架、装修、店员。|https://developer.mozilla.org/zh-CN/docs/Learn]]",
     ].join("\n");
   }
-  return `${hello}，我是${name}。今天想学一点，还是先聊聊？`;
+  return `${intro}今天想聊点什么？`;
 }
 
 function citationsIn(text) {

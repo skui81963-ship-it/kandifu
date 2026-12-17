@@ -37,7 +37,7 @@ const StudyCard = (() => {
   }
 
   function displayName(card) {
-    return (card && card.name) || "AI 学习搭档";
+    return (card && card.name) || "";
   }
 
   function avatarSrc(card) {

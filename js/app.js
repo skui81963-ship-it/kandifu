@@ -16,7 +16,6 @@ let editing = null;
 let pendingAvatar = null;
 let studyTab = "focus";
 let currentPage = "chat";
-let currentRecords = "memory";
 let toastTimer = 0;
 
 function todayStr(date = new Date()) {
@@ -530,99 +529,31 @@ function bindDock() {
   }).observe(document.getElementById("messages"), { childList: true });
 }
 
-// 手机：四个页面轮流显示，一次只显示一个。
-// 电脑：聊天一直在；设置、记忆和笔记是浮在上面的玻璃面板。
-function restoreRecordNodes() {
-  const memoryPage = document.getElementById("page-memory");
-  const notesPanel = document.getElementById("panel-notes");
-  const memoryForm = document.getElementById("memory-form");
-  const memoryList = document.getElementById("memory-list");
-  const noteForm = document.getElementById("note-form");
-  const noteList = document.getElementById("note-list");
-  const focusPanel = document.getElementById("panel-focus");
-  const focusBody = document.getElementById("focus-body");
-  if (focusBody && focusBody.parentElement !== focusPanel) focusPanel.append(focusBody);
-  // 手机的记忆页里，表单和列表放在同一个滚动区（#memory-host）里。
-  const memoryHost = document.getElementById("memory-host") || memoryPage;
-  if (memoryForm.parentElement !== memoryHost) memoryHost.append(memoryForm, memoryList);
-  if (noteForm.parentElement !== notesPanel) notesPanel.append(noteForm, noteList);
-}
-
-function fillRecordsPanel(tab) {
-  currentRecords = tab === "notes" || tab === "focus" ? tab : "memory";
-  const body = document.getElementById("records-body");
-  const heading = document.getElementById("records-heading");
-  const sub = document.getElementById("records-sub");
-  if (currentRecords === "focus") {
-    // 电脑版没有「学习」页：专注和它的记录放在这个面板里。
-    heading.textContent = "专注";
-    sub.textContent = "学习专注的时长和收获。";
-    restoreRecordNodes();
-    body.append(document.getElementById("focus-body"));
-    if (window.KandifuFocus) window.KandifuFocus.renderList();
-  } else if (currentRecords === "notes") {
-    heading.textContent = "笔记";
-    sub.textContent = "讲解时会自动整理，也可以自己写一条。可以改，也可以删。";
-    restoreRecordNodes();
-    body.append(document.getElementById("note-form"), document.getElementById("note-list"));
-    renderNotes();
-  } else {
-    heading.textContent = "记忆";
-    sub.textContent = "这些是聊天里记下的事。记错了可以改，也可以删。";
-    restoreRecordNodes();
-    body.append(document.getElementById("memory-form"), document.getElementById("memory-list"));
-    renderMemory();
-  }
-  document.querySelectorAll("#records-tabs button").forEach((button) => {
-    button.classList.toggle("active", button.dataset.records === currentRecords);
-  });
-}
-
-function showRecords(tab) {
-  if (!isDesktop()) {
-    restoreRecordNodes();
-    if (tab === "notes" || tab === "focus") {
-      showPage("study");
-      showStudy(tab);
-    } else {
-      showPage("memory");
-    }
-    return;
-  }
-  fillRecordsPanel(tab);
-  showPage("records");
-}
-
+// 手机：聊天和设置轮流显示。电脑：聊天一直在，设置是浮在上面的玻璃面板。
 function showPage(name) {
-  const pages = ["chat", "study", "memory", "settings", "records"];
+  const pages = ["chat", "settings"];
   if (!pages.includes(name)) name = "chat";
   const desktop = isDesktop();
-  if (desktop && (name === "study" || name === "memory")) name = "chat";
-  if (!desktop && name === "records") name = currentRecords === "notes" || currentRecords === "focus" ? "study" : "memory";
   currentPage = name;
   // 手机版靠这个标记决定要不要显示立绘和顶栏（只有聊天页显示）。
   document.querySelector(".app").dataset.page = name;
   if (name !== "chat" && dock.hidden) setCardHidden(false, { instant: true });
-  if (name !== "records") restoreRecordNodes();
   for (const page of pages) {
+    const el = document.getElementById("page-" + page);
+    if (!el) continue;
     const visible = desktop ? page === "chat" || page === name : page === name;
-    document.getElementById("page-" + page).hidden = !visible;
+    el.hidden = !visible;
   }
   document.querySelectorAll("#nav button").forEach((button) => {
-    const current = name === "records" ? "memory" : name;
-    button.classList.toggle("active", button.dataset.page === current);
+    button.classList.toggle("active", button.dataset.page === name);
   });
   const gear = document.getElementById("gear");
   gear.setAttribute("aria-expanded", String(name === "settings"));
   gear.setAttribute("aria-label", name === "settings" ? "收起设置" : "打开设置");
-  const journal = document.getElementById("journal");
-  journal.setAttribute("aria-expanded", String(name === "records"));
-  journal.setAttribute("aria-label", name === "records" ? "收起记忆和笔记" : "打开记忆和笔记");
   const hash = name === "chat" ? "" : "#" + name;
   if (location.hash !== hash) history.replaceState(null, "", location.pathname + location.search + hash);
   if (name === "chat" || desktop) scrollMessages(true);
   if (name === "settings") fillSettings();
-  if (name === "study" && !desktop && (currentRecords === "notes" || currentRecords === "focus")) showStudy(currentRecords);
 }
 
 function scrollMessages(force) {
@@ -645,20 +576,20 @@ function currentCard() {
 function greetName() {
   const card = currentCard();
   const user = card && card.userName ? card.userName : "";
-  const buddy = card && card.name ? card.name : "学习搭档";
+  const buddy = card && card.name ? card.name : "";
   return { user, buddy };
 }
 
 function pickGreeting(hour) {
   const { user, buddy } = greetName();
   const who = user ? user + "，" : "";
-  // 只打个招呼，不提学习、不问计划（用户的决定：去掉学习提醒，也不管计划）。
-  if (hour < 5) return `${who}还没睡呀。我是${buddy}。`;
-  if (hour < 11) return `${who}早上好。我是${buddy}。`;
-  if (hour < 14) return `${who}中午好。我是${buddy}。`;
-  if (hour < 18) return `${who}下午好。我是${buddy}。`;
-  if (hour < 23) return `${who}晚上好。我是${buddy}。`;
-  return `${who}还没睡呀。我是${buddy}。`;
+  // 只打个招呼。没有角色卡时不给自己起名字。
+  let hello = "晚上好。";
+  if (hour < 5 || hour >= 23) hello = "还没睡呀。";
+  else if (hour < 11) hello = "早上好。";
+  else if (hour < 14) hello = "中午好。";
+  else if (hour < 18) hello = "下午好。";
+  return who + hello + (buddy ? "我是" + buddy + "。" : "");
 }
 
 // 打开页面时按本地时间问一声。这是网页自己说的，不请求后端，所以不花钱。
@@ -737,7 +668,6 @@ function messageNode(message) {
     col.appendChild(list);
   }
   wrap.appendChild(col);
-  if (message.role !== "user" && message.workoutLogged) attachWorkoutChip(wrap);
   return wrap;
 }
 
@@ -754,28 +684,8 @@ async function markWorkoutLogged(replyId, pending) {
   if (!(saved > 0) || unknown) return;
   const message = state.messages.find((item) => item.id === replyId);
   if (!message || message.workoutLogged) return;
-  message.workoutLogged = true; // 存在聊天记录里，刷新后小标签还在
+  message.workoutLogged = true;
   persist();
-  const article = document.querySelector('.msg[data-id="' + CSS.escape(replyId) + '"]');
-  if (article) attachWorkoutChip(article);
-}
-
-function attachWorkoutChip(article) {
-  const col = article.querySelector(".msg-col");
-  if (!col || col.querySelector(".workout-chip")) return;
-  const chip = document.createElement("button");
-  chip.type = "button";
-  chip.className = "workout-chip";
-  chip.setAttribute("data-open-fitness", ""); // js/fitness.js 的全局点击监听会打开健身面板
-  chip.setAttribute("aria-label", "已记进健身记录，查看健身记录");
-  chip.textContent = "已记进健身记录 · 查看";
-  // 放在时间那一行里：时间 → 小标签 → 小喇叭，不另起一行
-  const time = col.querySelector(":scope > .time");
-  if (time) {
-    const tts = time.querySelector(".tts-btn"); // 小喇叭（js/tts.js）在的话，小标签放在它前面
-    if (tts) tts.before(chip);
-    else time.appendChild(chip);
-  } else col.appendChild(chip);
 }
 
 function renderChat() {
@@ -979,7 +889,7 @@ async function streamReply({ intent, toolResult, skipIds = [], image } = {}) {
       },
     });
     const parsed = stripTags(raw);
-    // 健身：回复里有运动标记就记到后端。真的记上了（后端收下了），这条回复的时间行里才出「已记进健身记录 · 查看」小标签。
+    // 健身：回复里有运动标记就记到后端。界面上不再放「练」入口。
     // 不等它，免得健身那边慢了拖住聊天；出错就当没记上。
     if (window.KandifuFitness) markWorkoutLogged(replyId, window.KandifuFitness.logMarkers(raw));
     const message = state.messages.find((item) => item.id === replyId);
@@ -1230,6 +1140,7 @@ function agentNode(message) {
 
 function renderCheckins() {
   const box = document.getElementById("checkin-list");
+  if (!box) return;
   box.replaceChildren();
   if (!state.checkins.length) {
     box.innerHTML = '<p class="empty">还没有打卡。学完一件小事，可以记在这里。</p>';
@@ -1250,6 +1161,7 @@ function renderCheckins() {
 
 function renderNotes() {
   const box = document.getElementById("note-list");
+  if (!box) return;
   box.replaceChildren();
   if (!state.notes.length) {
     box.innerHTML = '<p class="empty">还没有笔记。聊一个知识点后会自动整理，也可以自己写一条。</p>';
@@ -1287,6 +1199,7 @@ function renderNotes() {
 
 function renderMemory() {
   const box = document.getElementById("memory-list");
+  if (!box) return;
   box.replaceChildren();
   if (!state.memories.length) {
     box.innerHTML = '<p class="empty">还没有记忆。聊天里提到的喜好会被记下来，也可以自己加。</p>';
@@ -1318,12 +1231,16 @@ function renderMemory() {
 
 function showStudy(tab) {
   studyTab = tab;
+  const focus = document.getElementById("panel-focus");
+  const checkin = document.getElementById("panel-checkin");
+  const notes = document.getElementById("panel-notes");
+  if (!focus || !checkin || !notes) return;
   document.querySelectorAll("#page-study .seg button").forEach((button) => {
     button.classList.toggle("active", button.dataset.study === tab);
   });
-  document.getElementById("panel-focus").hidden = tab !== "focus";
-  document.getElementById("panel-checkin").hidden = tab !== "checkin";
-  document.getElementById("panel-notes").hidden = tab !== "notes";
+  focus.hidden = tab !== "focus";
+  checkin.hidden = tab !== "checkin";
+  notes.hidden = tab !== "notes";
 }
 
 // ---------- 头像：选图后的处理 ----------
@@ -1492,15 +1409,17 @@ function setCg(url) {
 
 function applyBuddy() {
   const card = currentCard();
-  const name = StudyCard.displayName(card);
-  document.getElementById("buddy-name").textContent = name;
+  const named = Boolean(card && card.name);
+  document.getElementById("buddy-name").textContent = named ? card.name : "聊天";
   const sub = document.getElementById("buddy-sub");
-  if (card && card.name) {
-    sub.textContent = card.userName ? "陪伴 " + card.userName + " 学习" : "你的学习搭档";
-    document.title = card.name + " · AI 学习搭档";
+  if (named) {
+    sub.textContent = "";
+    sub.hidden = true;
+    document.title = card.name;
   } else {
-    sub.textContent = "还没有角色卡，现在是中立的学习搭档";
-    document.title = "AI 学习搭档";
+    sub.hidden = false;
+    sub.textContent = "还没有角色卡";
+    document.title = "聊天";
   }
   const src = StudyCard.avatarSrc(card);
   // 聊天头像和全身立绘分开。她选过的头像优先；还没选时用角色卡里现有的那张。
@@ -1571,7 +1490,12 @@ function readCardForm(avatar) {
       comforting: document.getElementById("card-nick-comfort").value,
     },
     emotionalSupport: document.getElementById("card-support").value,
-    studyBuddy: document.getElementById("card-study").value,
+    studyBuddy: (() => {
+      const field = document.getElementById("card-study");
+      if (field) return field.value;
+      const existing = currentCard();
+      return (existing && existing.studyBuddy) || "";
+    })(),
     avatar: avatar || "",
   };
 }
@@ -1688,7 +1612,7 @@ function exportData() {
   const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
-  link.download = `study-buddy-backup-${todayStr()}.json`;
+  link.download = `chat-backup-${todayStr()}.json`;
   link.click();
   URL.revokeObjectURL(link.href);
   toast("备份已下载");
@@ -1853,37 +1777,12 @@ function bind() {
     draft.style.height = Math.min(draft.scrollHeight, 120) + "px";
   });
 
-  document.querySelector(".seg").addEventListener("click", (event) => {
-    const button = event.target.closest("button");
-    if (button) showStudy(button.dataset.study);
-  });
-
   document.getElementById("gear").addEventListener("click", () => {
     editing = null;
     showPage(currentPage === "settings" ? "chat" : "settings");
   });
-  document.getElementById("journal").addEventListener("click", () => {
-    editing = null;
-    if (isDesktop() && currentPage === "records") showPage("chat");
-    else showRecords(currentRecords);
-  });
-  document.getElementById("open-memory").addEventListener("click", () => {
-    editing = null;
-    showRecords("memory");
-  });
-  document.getElementById("open-notes").addEventListener("click", () => {
-    editing = null;
-    showRecords("notes");
-  });
-  document.getElementById("records-tabs").addEventListener("click", (event) => {
-    const button = event.target.closest("button[data-records]");
-    if (!button) return;
-    editing = null;
-    showRecords(button.dataset.records);
-  });
   document.getElementById("settings-close").addEventListener("click", () => showPage("chat"));
   bindMind();
-  document.getElementById("records-close").addEventListener("click", () => showPage("chat"));
   window.addEventListener("resize", fitAppHeight);
   window.addEventListener("orientationchange", fitAppHeight);
   window.addEventListener("pageshow", fitAppHeight);
@@ -1899,7 +1798,7 @@ function bind() {
     setTimeout(() => scrollMessages(true), 300);
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && isDesktop() && (currentPage === "settings" || currentPage === "records")) {
+    if (event.key === "Escape" && isDesktop() && currentPage === "settings") {
       showPage("chat");
     }
   });
@@ -1908,145 +1807,8 @@ function bind() {
     setCardHidden(false, { instant: true });
     fitAppHeight();
     updateKeyboard();
-    if (!isDesktop() && currentPage === "records") {
-      const tab = currentRecords;
-      restoreRecordNodes();
-      if (tab === "notes") {
-        showPage("study");
-        showStudy("notes");
-      } else {
-        showPage("memory");
-      }
-      return;
-    }
-    if (isDesktop() && currentPage === "memory") {
-      showRecords("memory");
-      return;
-    }
-    if (isDesktop() && currentPage === "study" && studyTab === "notes") {
-      showRecords("notes");
-      return;
-    }
+    if (currentPage !== "chat" && currentPage !== "settings") currentPage = "chat";
     showPage(currentPage);
-  });
-
-  document.getElementById("checkin-form").addEventListener("submit", (event) => {
-    event.preventDefault();
-    const input = document.getElementById("checkin-text");
-    const summary = input.value.trim();
-    if (!summary) return;
-    addCheckin(summary);
-    input.value = "";
-    toast("打卡记下了");
-  });
-
-  document.getElementById("checkin-tell").addEventListener("click", () => {
-    const input = document.getElementById("checkin-text");
-    const summary = input.value.trim();
-    if (!summary) return;
-    addCheckin(summary);
-    input.value = "";
-    showPage("chat");
-    sendUserText("我来打卡：" + summary, "chat");
-  });
-
-  document.getElementById("checkin-list").addEventListener("click", (event) => {
-    const button = event.target.closest("[data-action='delete-checkin']");
-    if (!button) return;
-    const id = button.closest("[data-id]").dataset.id;
-    state.checkins = state.checkins.filter((item) => item.id !== id);
-    persist();
-    renderCheckins();
-  });
-
-  document.getElementById("note-form").addEventListener("submit", (event) => {
-    event.preventDefault();
-    const title = document.getElementById("note-title").value;
-    const body = document.getElementById("note-body").value;
-    const source = safeUrl(document.getElementById("note-source").value.trim());
-    saveNote(title, body, source ? [source] : []);
-    event.target.reset();
-    persist();
-    renderNotes();
-  });
-
-  document.getElementById("note-list").addEventListener("click", (event) => {
-    const button = event.target.closest("button");
-    if (!button) return;
-    const card = button.closest("[data-id]");
-    const id = card && card.dataset.id;
-    if (button.dataset.action === "edit-note") {
-      editing = { kind: "note", id };
-      renderNotes();
-    } else if (button.dataset.action === "cancel-edit") {
-      editing = null;
-      renderNotes();
-    } else if (button.dataset.action === "save-note") {
-      const note = state.notes.find((item) => item.id === id);
-      if (note) {
-        note.title = card.querySelector("[data-field='title']").value.trim() || note.title;
-        note.body = card.querySelector("[data-field='body']").value.trim();
-        note.updatedAt = Date.now();
-        persist();
-      }
-      editing = null;
-      renderNotes();
-    } else if (button.dataset.action === "delete-note") {
-      state.notes = state.notes.filter((item) => item.id !== id);
-      persist();
-      renderNotes();
-    }
-  });
-
-  document.getElementById("quiz").addEventListener("click", () => {
-    if (!state.notes.length) {
-      toast("还没有笔记。先聊一个知识点。");
-      showStudy("notes");
-      return;
-    }
-    showPage("chat");
-    sendUserText("请根据我最近的笔记考我。一次只出一道小题，等我回答再出下一题。现在出第一题。", "quiz");
-  });
-
-  document.getElementById("memory-form").addEventListener("submit", (event) => {
-    event.preventDefault();
-    const input = document.getElementById("memory-text");
-    if (remember(input.value)) {
-      persist();
-      renderMemory();
-      toast("记住了");
-    } else {
-      toast("这句话已经在了，或是空的");
-    }
-    input.value = "";
-  });
-
-  document.getElementById("memory-list").addEventListener("click", (event) => {
-    const button = event.target.closest("button");
-    if (!button) return;
-    const card = button.closest("[data-id]");
-    const id = card && card.dataset.id;
-    if (button.dataset.action === "edit-memory") {
-      editing = { kind: "memory", id };
-      renderMemory();
-    } else if (button.dataset.action === "cancel-edit") {
-      editing = null;
-      renderMemory();
-    } else if (button.dataset.action === "save-memory") {
-      const memory = state.memories.find((item) => item.id === id);
-      const text = card.querySelector("[data-field='text']").value.trim();
-      if (memory && text) {
-        memory.text = text;
-        memory.updatedAt = Date.now();
-        persist();
-      }
-      editing = null;
-      renderMemory();
-    } else if (button.dataset.action === "delete-memory") {
-      state.memories = state.memories.filter((item) => item.id !== id);
-      persist();
-      renderMemory();
-    }
   });
 
   document.getElementById("card-form").addEventListener("submit", (event) => {
@@ -2117,7 +1879,7 @@ function bind() {
       toast("现在本来就没有角色卡");
       return;
     }
-    const ok = confirm("删掉这台浏览器里的角色卡。填了访问口令的话，私有存储里的那一份也会删掉。聊天、专注记录和笔记还在。确定吗？");
+    const ok = confirm("删掉这台浏览器里的角色卡。填了访问口令的话，私有存储里的那一份也会删掉。聊天还在。确定吗？");
     if (!ok) return;
     StudyCard.remove();
     pendingAvatar = null;
@@ -2214,7 +1976,7 @@ function bind() {
   });
 
   document.getElementById("clear-data").addEventListener("click", () => {
-    const ok = confirm("这会删掉这台浏览器里的聊天、记忆、专注记录、打卡和笔记。角色卡和已经导出的文件不受影响。确定吗？");
+    const ok = confirm("这会删掉这台浏览器里的聊天。角色卡和已经导出的文件不受影响。确定吗？");
     if (!ok) return;
     const oldFocus = state.focus;
     state = StudyStore.blank();
