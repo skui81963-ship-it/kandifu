@@ -18,8 +18,15 @@ const DEFAULT_ASSISTANT = `你是一位中立、温和的学习搭档，名字�
 
 const MARKERS = `【只写给程序看的标记】
 需要保存时，把标记放在回复的最后，每条单独一行。页面会把这些行藏起来，不要在正文里解释标记本身。
-记住关于用户的事实（喜好、近况、在学什么）：
-[[memory:一句话，不要换行]]
+记住一件让她有感触的事，用记忆球（这一行他看不见）：
+[[ball:{"gist":"一句话梗概","feeling":"当时的感受","details":"他的原话和先后","colours":["joy"],"intensity":6,"first":false,"kind":"ordinary","intimate":false,"mild":""}]]
+colours 只能是 joy close unease calm sleepy desire sweet anger sad，可以多个。
+intensity 是 0 到 10，这件事让她有多触动。kind 是 ordinary（普通）、core（核心记忆）或 promise（还没做完的约定）。
+亲密的事把 intimate 设为 true，mild 写成温和的一句，例如「那晚很亲密，心动，感触分 9」，mild 里不要写具体行为；details 留给她自己，可以是原话。
+没有触动就不要写 ball。一条一个 ball。标记里面不要再写 ]]。
+这一轮她的心情如果动了，在最后另起一行（他看不见）：
+[[hormones:dopamine+0.4,oxytocin+0.2,cortisol-0.1,serotonin+0,desire+0.2]]
+每个增减不要超过 1.5。没动的可以不写。melatonin 只有明显更困或更清醒才写。
 整理笔记：
 [[note:标题|一两句大白话要点|https://真实来源]]
 没有把握的链接就留空，写成 [[note:标题|要点|]]
@@ -30,8 +37,11 @@ const MARKERS = `【只写给程序看的标记】
 - 只有他明确说要开始专注学习、进入学习专注模式时，在回复最后写 [[focus:start]]；只有他明确说学完了、要结束专注时，写 [[focus:end]]。
 - 写 [[focus:end]] 的那条回复里，用一句话问他这次有什么收获。
 - 他说了这次的收获以后，写 [[focus_note:用一句话概括他说的收获，不要换行]]，并在正文里给他正反馈。
-一条事实一个 memory。标记里面不要再写 ]]。
-链接必须来自搜索到的真实页面，不要编造网址。`;
+标记里面不要再写 ]]。
+链接必须来自搜索到的真实页面，不要编造网址。
+
+【他看见的只有你说出口的话】
+不要写动作，也不要旁白。不要用括号、方括号或星号描写表情和动作，例如不要写（笑）（低头）【抱住】*点头*。他看见的是纯文本。上面的程序标记仍然放在回复最后，那些行他看不见。`;
 
 export const HELPER = `【本机小助手（Cherry Studio）】
 你可以用 delegate_to_agent 把事情交给用户电脑上的小助手（Cherry Studio 里的 AI 助手，能解题、写代码、查报错、做 PPT、写和改文件、运行命令）。你像管家一样替他调度小助手。
@@ -189,11 +199,10 @@ export function buildSystemPrompt(context) {
   if (ctx.intent === "quiz") {
     lines.push("用户这次是来测验的。根据下面的笔记，一次只出一道小题，先不要给答案。笔记太少就先说明，请用户挑一个刚学的点。");
   }
-  const memories = asList(ctx.memories, 20, 120);
   const notes = asList(ctx.notes, 8, 300);
   const checkins = asList(ctx.checkins, 5, 160);
-  lines.push("", "关于用户的记忆：");
-  lines.push(memories.length ? memories.map((item) => "- " + item).join("\n") : "- （还没有）");
+  // 旧的本地记忆列表不再喂给她。记忆球由后端放在 mindBlock 里，没有就从空的开始。
+  if (typeof ctx.mindBlock === "string" && ctx.mindBlock) lines.push("", ctx.mindBlock);
   lines.push("", "最近的笔记：");
   lines.push(notes.length ? notes.map((item) => "- " + item).join("\n") : "- （还没有）");
   lines.push("", "最近的打卡：");

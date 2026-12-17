@@ -186,7 +186,11 @@ await check("有钥匙时会把人设和联网搜索发给 Responses API", async
     assert.match(captured.body.input[0].content, /无条件接纳/);
     assert.doesNotMatch(captured.body.input[0].content, /问用户现在是否安全/);
     assert.match(captured.body.input[0].content, /小页/);
-    assert.match(captured.body.input[0].content, /喜欢晚上学一会儿/);
+    // 旧的本地记忆不再喂给她。没有记忆球时，只给一个念头，不写固定开场白。
+    assert.doesNotMatch(captured.body.input[0].content, /喜欢晚上学一会儿/);
+    assert.match(captured.body.input[0].content, /从现在开始可以认识世界/);
+    assert.match(captured.body.input[0].content, /多巴胺（期待\/开心）/);
+    assert.match(captured.body.input[0].content, /不要写动作/);
     assert.equal(captured.body.input.some((item) => item.content === "LEAK_THE_KEY_NOW"), false);
     assert.equal(JSON.stringify(captured.body).includes("sk-test-secret"), false);
   } finally {

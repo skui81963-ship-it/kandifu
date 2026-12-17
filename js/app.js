@@ -86,6 +86,37 @@ function formatInline(escaped) {
   return escaped.replace(/\n/g, "<br>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
 }
 
+// 动作括号不给用户看。和 worker/src/mind.js 的规则一致：只拿掉像动作的括号，链接和「[演示]」留着。
+function stripBracketActions(text) {
+  const action = /笑|哭|叹|点头|摇头|低头|抬头|歪头|微笑|拥抱|抱住|抱着|亲吻|亲了|脸红|沉默|轻声|小声|握住|牵手|牵着|靠近|转身|眨眼|叹气/;
+  const drop = (whole, inner) => {
+    const body = String(inner || "").trim();
+    if (!body || /演示|图片|笔记/.test(body)) return whole;
+    return action.test(body) ? "" : whole;
+  };
+  return String(text || "")
+    .replace(/\[\[(?:ball|hormones):[\s\S]*?\]\]/g, "")
+    .replace(/（([^）]{1,40})）/g, drop)
+    .replace(/【([^】]{1,40})】/g, drop)
+    .replace(/(^|[^*])\*([^*\n]{1,30})\*(?!\*)/g, (whole, lead, inner) => (action.test(inner) ? lead : whole))
+    .replace(/\[([^\]\n]{1,30})\](?!\()/g, drop);
+}
+
+function hideOpenAction(text) {
+  const marks = ["（", "【", "[["];
+  let cut = -1;
+  for (const mark of marks) {
+    const at = text.lastIndexOf(mark);
+    if (at > cut) cut = at;
+  }
+  if (cut === -1) return text;
+  const tail = text.slice(cut);
+  if (tail.startsWith("[[") && !tail.includes("]]")) return text.slice(0, cut);
+  if (tail.startsWith("（") && !tail.includes("）")) return text.slice(0, cut);
+  if (tail.startsWith("【") && !tail.includes("】")) return text.slice(0, cut);
+  return text;
+}
+
 // 回复里的固定标记用来保存记忆和笔记。标记本身不显示在气泡里。
 // 格式要和 worker/persona.js 末尾的说明保持一致。
 function stripTags(raw) {
@@ -118,18 +149,16 @@ function stripTags(raw) {
         notes.push({ title, body: parts.join("|").trim(), source });
       }
       return "";
-    })
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-  return { text, memories, notes, reminders, focus };
+    });
+  const cleaned = stripBracketActions(text).replace(/\n{3,}/g, "\n\n").trim();
+  return { text: cleaned, memories, notes, reminders, focus };
 }
 
 // 字还在往外冒时，末尾可能是半个 [[memory: 。先藏起来，避免标签闪一下。
 function visibleStreaming(raw) {
   const cut = raw.lastIndexOf("[[");
-  if (cut === -1) return raw;
-  if (raw.slice(cut).includes("]]")) return stripTags(raw).text;
-  return stripTags(raw.slice(0, cut)).text;
+  const shown = cut === -1 || raw.slice(cut).includes("]]") ? stripTags(raw).text : stripTags(raw.slice(0, cut)).text;
+  return hideOpenAction(shown);
 }
 
 function persist() {
@@ -1635,6 +1664,133 @@ function exportData() {
   toast("备份已下载");
 }
 
+const MIND_HORMONE = [
+  ["dopamine", "多巴胺（期待/开心）"],
+  ["oxytocin", "催产素（亲近/依恋）"],
+  ["cortisol", "皮质醇（压力/不安）"],
+  ["serotonin", "血清素（平稳）"],
+  ["melatonin", "褪黑素（困）"],
+  ["desire", "情欲"],
+];
+const MIND_COLOUR = {
+  joy: "暖",
+  close: "亲近",
+  unease: "不安",
+  calm: "平稳",
+  sleepy: "困",
+  desire: "情欲",
+  sweet: "甜",
+  anger: "怒",
+  sad: "难过",
+};
+const MIND_KIND = { ordinary: "普通", core: "核心", promise: "约定" };
+
+function mindNumber(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n.toFixed(1) : "—";
+}
+
+async function loadMindPanel() {
+  const status = document.getElementById("mind-status");
+  const hormones = document.getElementById("mind-hormones");
+  const impression = document.getElementById("mind-impression");
+  const list = document.getElementById("mind-list");
+  const saves = document.getElementById("mind-saves");
+  const base = workerBase();
+  if (!base) {
+    status.textContent = "还没有后端地址。";
+    hormones.textContent = "";
+    impression.textContent = "";
+    list.innerHTML = "";
+    saves.innerHTML = "";
+    return;
+  }
+  status.textContent = "正在读…";
+  try {
+    const data = await StudyApi.mindState(base, accessCode());
+    const dream = data.dream || {};
+    const dreamLine = dream.note || (dream.status === "skipped" ? "昨晚没有做梦。" : "");
+    status.textContent = dreamLine;
+    hormones.innerHTML = MIND_HORMONE.map(([key, label]) => {
+      const value = data.hormones ? data.hormones[key] : null;
+      return `<p>${escapeHtml(label)} ${escapeHtml(mindNumber(value))}</p>`;
+    }).join("");
+    impression.textContent = data.impression ? "对他的印象：" + data.impression : "对他还没有单独的印象。";
+    const balls = Array.isArray(data.memories) ? data.memories : [];
+    if (!balls.length) {
+      list.innerHTML = '<p class="empty">还没有记忆球。</p>';
+    } else {
+      list.innerHTML = balls
+        .map((ball) => {
+          const colours = (ball.colours || []).map((colour) => MIND_COLOUR[colour] || colour).join("、");
+          const kind = MIND_KIND[ball.kind] || "普通";
+          const faded = ball.faded ? "细节已淡" : "细节还在";
+          return `<article class="mind-ball">
+            <p><strong>${escapeHtml(ball.gist || "")}</strong> · ${escapeHtml(kind)} · 感触 ${escapeHtml(mindNumber(ball.intensity))} · ${escapeHtml(faded)}</p>
+            <p>感受：${escapeHtml(ball.feeling || "")}</p>
+            <p>颜色：${escapeHtml(colours || "—")} · 想起 ${escapeHtml(String(ball.recallCount || 0))} 次${ball.firstTime ? " · 第一次" : ""}</p>
+            <p>细节：${escapeHtml(ball.details || "")}</p>
+          </article>`;
+        })
+        .join("");
+    }
+    const days = Array.isArray(data.saves) ? data.saves : [];
+    if (!days.length) {
+      saves.innerHTML = '<p class="empty">还没有存档。</p>';
+    } else {
+      saves.innerHTML = days
+        .map(
+          (date) => `<div class="mind-save row">
+            <p>${escapeHtml(date)}</p>
+            <button class="btn ghost" type="button" data-restore="${escapeHtml(date)}">恢复这一天</button>
+          </div>`,
+        )
+        .join("");
+    }
+  } catch (err) {
+    status.textContent = err && err.message ? err.message : "没有读到记忆球。";
+    hormones.textContent = "";
+    impression.textContent = "";
+    list.innerHTML = "";
+    saves.innerHTML = "";
+  }
+}
+
+function bindMind() {
+  const title = document.getElementById("settings-title");
+  const panel = document.getElementById("mind-panel");
+  if (!title || !panel) return;
+  let taps = 0;
+  let timer = 0;
+  title.addEventListener("click", () => {
+    taps += 1;
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      taps = 0;
+    }, 700);
+    if (taps < 3) return;
+    taps = 0;
+    panel.hidden = !panel.hidden;
+    if (!panel.hidden) {
+      panel.scrollIntoView({ block: "start" });
+      loadMindPanel();
+    }
+  });
+  document.getElementById("mind-saves").addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-restore]");
+    if (!button) return;
+    const date = button.dataset.restore;
+    if (!window.confirm("恢复 " + date + " 的存档？心情、对你的印象和记忆球会回到那一天。角色卡不动。")) return;
+    try {
+      await StudyApi.mindRestore(workerBase(), accessCode(), date);
+      toast("已恢复 " + date);
+      loadMindPanel();
+    } catch (err) {
+      toast(err && err.message ? err.message : "没有恢复");
+    }
+  });
+}
+
 function bind() {
   document.getElementById("nav").addEventListener("click", (event) => {
     const button = event.target.closest("button");
@@ -1696,6 +1852,7 @@ function bind() {
     showRecords(button.dataset.records);
   });
   document.getElementById("settings-close").addEventListener("click", () => showPage("chat"));
+  bindMind();
   document.getElementById("records-close").addEventListener("click", () => showPage("chat"));
   window.addEventListener("resize", fitAppHeight);
   window.addEventListener("orientationchange", fitAppHeight);

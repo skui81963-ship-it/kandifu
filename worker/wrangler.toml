@@ -23,6 +23,13 @@
 # 建表：npx wrangler d1 migrations apply kandifu-db --remote（worker/migrations/0004_agent_files.sql）
 # 教程见 docs/r2-setup-guide.md。
 
+# 夜里做梦（worker/src/mindstore.js）：DeepSeek 只整理记忆，不对他说话。钥匙只放 Secret：
+#   npx wrangler secret put DEEPSEEK_API_KEY
+# 没放钥匙时，当晚的整理会跳过并记一笔，聊天不受影响。不要把钥匙写进仓库。
+# 做梦前把心情、对他的印象和记忆球抄到已有的 R2（FILES）里，前缀 mind/savepoints/，只留最近 7 天。
+# 建表：npx wrangler d1 migrations apply kandifu-db --remote（worker/migrations/0007_mind.sql）
+# 这一步等他说可以上线再做。
+
 # Gemini（worker/src/gemini.js）：设置里可以在 Grok 和 Gemini 之间切换。钥匙只放 Secret：
 #   npx wrangler secret put GEMINI_API_KEY
 # 没放钥匙时，选了 Gemini 会提示「还没有钥匙」，Grok 照常。教程见 docs/gemini-key-guide.md。

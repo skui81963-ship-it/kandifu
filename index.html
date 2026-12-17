@@ -193,7 +193,7 @@
         <section id="page-settings" class="page" hidden>
           <div class="page-intro">
             <button id="settings-close" class="close-btn" type="button" aria-label="收起设置">×</button>
-            <h2>设置</h2>
+            <h2 id="settings-title" title="连点三次">设置</h2>
             <p>角色卡、地址和备份都在这台浏览器里。钥匙不在这儿。</p>
           </div>
           <div class="scroll inset">
@@ -368,6 +368,16 @@
                 </label>
               </div>
               <button class="btn danger" type="button" id="clear-data">清空聊天和学习记录</button>
+            </div>
+
+            <div id="mind-panel" class="stack settings-block" hidden>
+              <h3>记忆球</h3>
+              <p id="mind-status" class="hint"></p>
+              <div id="mind-hormones" class="hint"></div>
+              <p id="mind-impression" class="hint"></p>
+              <div id="mind-list" class="list"></div>
+              <h3>前几天的存档</h3>
+              <div id="mind-saves" class="list"></div>
             </div>
 
             <div class="stack settings-block">
