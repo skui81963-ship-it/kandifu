@@ -140,6 +140,7 @@ await check("文字：发给 Google 的请求长什么样（地址、钥匙在�
     assert.deepEqual(call.body.tools[0], { googleSearch: {} });
     assert.equal(call.body.tools[1].functionDeclarations[0].name, "delegate_to_agent");
     assert.equal(call.body.tools[1].functionDeclarations[0].parametersJsonSchema.required[0], "task");
+    assert.equal(call.body.tools[1].functionDeclarations[1].name, "glance_fitness");
     assert.equal(call.body.toolConfig.includeServerSideToolInvocations, true);
     assert.deepEqual(call.body.generationConfig, { thinkingConfig: { thinkingLevel: "LOW" } });
   });
@@ -408,6 +409,25 @@ await check("重试最多 3 次，不会无限打 Google", async () => {
     const res = await chat({ messages: msgs, provider: "gemini" }, geminiEnv);
     assert.equal(res.status, 502);
     assert.ok(calls.length <= 3);
+  });
+});
+
+await check("想看运动记录时：Gemini 调用 glance_fitness，后端查完再让她接着说，不弹确认", async () => {
+  const glance = { candidates: [{ content: { parts: [{ functionCall: { id: "g1", name: "glance_fitness", args: {} } }] }, finishReason: "STOP" }] };
+  await withFetch([sse(glance), sse(textChunk("今天走得还行。"), stop())], async (calls) => {
+    const list = await events(await chat({ messages: [{ role: "user", content: "有点累" }], provider: "gemini" }, geminiEnv));
+    assert.equal(calls.length, 2);
+    assert.ok(!list.some((e) => e.type === "agent_confirm"));
+    assert.equal(list.filter((e) => e.type === "delta").map((e) => e.text).join(""), "今天走得还行。");
+    const sys = calls[0].body.systemInstruction.parts[0].text;
+    assert.match(sys, /glance_fitness/);
+    assert.ok(!sys.includes("步数"));
+    const contents = calls[1].body.contents;
+    const response = contents.at(-1).parts[0].functionResponse;
+    assert.equal(response.name, "glance_fitness");
+    assert.match(JSON.stringify(response.response), /没有运动记录/);
+    assert.equal(calls[1].body.tools[1].functionDeclarations.some((fn) => fn.name === "glance_fitness"), false);
+    assert.equal(calls[1].body.tools[1].functionDeclarations[0].name, "delegate_to_agent");
   });
 });
 

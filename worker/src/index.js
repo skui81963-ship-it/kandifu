@@ -4,7 +4,7 @@
 
 import { buildSystemPrompt, normalizeCard } from "../persona.js";
 import { handleTts, ttsConfigured, ttsEnabled, ttsDisabledResponse } from "../tts.js";
-import { handleFitness, healthTokenBypass, fitnessPromptBlock } from "../fitness.js";
+import { handleFitness, healthTokenBypass, fitnessGlance } from "../fitness.js";
 import { handleV2, afterChat, cloudReady } from "./v2.js";
 import { pushReady } from "./push.js";
 import { runTick } from "./proactive.js";
@@ -22,6 +22,8 @@ import {
   handleGeminiFrame,
   newGeminiFlow,
   normalizeProvider,
+  toGeminiContents,
+  withFunctionResult,
 } from "./gemini.js";
 import { IMAGE_MARK, MAX_IMAGE_BODY, TOO_BIG_IMAGE, buildMockImageReply, pickLatestImage, withImage } from "../image.js";
 import { handleStudio, studioForPrompt } from "./studio.js";
@@ -75,6 +77,23 @@ export const DELEGATE_TOOL = {
     required: ["task"],
   },
 };
+
+// 她想关心他的身体、睡眠或运动时，自己看一眼最近 7 天。后端现查，不用他确认，也不把数字放进每轮提示。
+export const GLANCE_TOOL = {
+  type: "function",
+  name: "glance_fitness",
+  description:
+    "看一眼他最近 7 天的运动记录（Apple Watch 同步的步数、睡眠、锻炼和具体运动）。只在你想关心他的身体、睡眠或运动时调用。不要每轮都调用，也不要为了闲聊调用。看完不要把数字念成报告，最多自然提一两点；不想提就不要提。不要评判身材，不要催他练，不要做医疗诊断。",
+  parameters: {
+    type: "object",
+    properties: {},
+  },
+};
+
+async function glanceOutput(env) {
+  const text = await fitnessGlance(env);
+  return text || "最近 7 天没有运动记录。不要编造数字。";
+}
 
 function parseDelegateArgs(raw) {
   let args = {};
@@ -506,14 +525,21 @@ async function handleFrame(frame, send, setCitations, flow) {
 }
 
 function rememberCall(item, flow) {
-  if (!item || item.name !== "delegate_to_agent" || !item.call_id) return;
+  if (!item || !item.call_id) return;
+  if (item.name === "glance_fitness") {
+    if (flow.glance && flow.glance.call_id === item.call_id && !item.arguments) return;
+    if (flow.glance && flow.glance.call_id !== item.call_id) return;
+    flow.glance = { call_id: String(item.call_id) };
+    return;
+  }
+  if (item.name !== "delegate_to_agent") return;
   // 流式时工具调用是一整块到的；如果先到的那次 arguments 还是空的，后面完整的会覆盖。
   if (flow.call && flow.call.call_id === item.call_id && !item.arguments) return;
   if (flow.call && flow.call.call_id !== item.call_id) return; // 一次只派一件活
   flow.call = { call_id: String(item.call_id), arguments: String(item.arguments || "") };
 }
 
-async function relayUpstream(upstream, send, model) {
+async function relayUpstream(upstream, send, model, cont) {
   const reader = upstream.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -521,7 +547,7 @@ async function relayUpstream(upstream, send, model) {
   const setCitations = (next) => {
     citations = next;
   };
-  const flow = { sentText: false, text: "", call: null };
+  const flow = { sentText: false, text: "", call: null, glance: null };
   while (true) {
     const { value, done } = await reader.read();
     if (done) break;
@@ -533,6 +559,38 @@ async function relayUpstream(upstream, send, model) {
     }
   }
   if (buffer.trim()) await handleFrame(buffer, send, setCitations, flow);
+  // 她要看运动记录：后端自己查，再请模型接着说。同一轮只看一次。派活优先，这一轮就不看了。
+  if (cont && cont.allowGlance && flow.glance && !flow.call) {
+    const output = await glanceOutput(cont.env);
+    const preamble = flow.text.trim().slice(0, 2000);
+    const nextInput = [
+      ...cont.input,
+      ...(preamble ? [{ role: "assistant", content: preamble }] : []),
+      { type: "function_call", call_id: flow.glance.call_id, name: "glance_fitness", arguments: "{}" },
+      { type: "function_call_output", call_id: flow.glance.call_id, output },
+    ];
+    const tools = cont.tools.filter((tool) => tool.name !== "glance_fitness");
+    let upstream2;
+    try {
+      upstream2 = await fetch("https://api.x.ai/v1/responses", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${cont.env.XAI_API_KEY}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ ...cont.bodyBase, tools, input: nextInput }),
+      });
+    } catch {
+      upstream2 = null;
+    }
+    if (!upstream2 || !upstream2.ok) {
+      if (!flow.sentText) throw new Error("这会儿没看成运动记录。");
+      send({ type: "done", citations, provider: "grok", model });
+      return;
+    }
+    await relayUpstream(upstream2, send, model, { ...cont, input: nextInput, tools, allowGlance: false });
+    return;
+  }
   if (flow.call) {
     const args = parseDelegateArgs(flow.call.arguments);
     if (args.task) {
@@ -575,6 +633,7 @@ async function openLive(messages, context, env, origin, toolResult, image, mindC
         },
       },
       DELEGATE_TOOL,
+      GLANCE_TOOL,
     ],
     input: [
       { role: "system", content: buildSystemPrompt(context) },
@@ -601,11 +660,16 @@ async function openLive(messages, context, env, origin, toolResult, image, mindC
     const detail = safeDetail(await upstream.text(), env.XAI_API_KEY);
     return json({ error: "暂时联系不上 xAI。", detail }, 502, origin);
   }
-  return sseResponse(origin, (send) => relayUpstream(upstream, send, body.model), mindCtx);
+  const { input, ...bodyBase } = body;
+  return sseResponse(
+    origin,
+    (send) => relayUpstream(upstream, send, body.model, { env, input, tools: body.tools, bodyBase, allowGlance: true }),
+    mindCtx,
+  );
 }
 
 // ---- Gemini：和上面 Grok 那条路并排，人设、记忆、看图、派活都一样，只是换了模型 ----
-async function relayGemini(upstream, send, env) {
+async function relayGemini(upstream, send, env, cont) {
   const reader = upstream.body.getReader();
   const decoder = new TextDecoder();
   const flow = newGeminiFlow(env);
@@ -619,6 +683,51 @@ async function relayGemini(upstream, send, env) {
     for (const frame of frames) handleGeminiFrame(frame, send, flow);
   }
   if (buffer.trim()) handleGeminiFrame(buffer, send, flow);
+  // 她要看运动记录：后端自己查，再请模型接着说。同一轮只看一次。派活优先。
+  if (cont && cont.allowGlance && flow.glance && !flow.call) {
+    const output = await glanceOutput(env);
+    const contents = withFunctionResult(toGeminiContents(cont.messages, cont.image, cont.toolResult), {
+      id: flow.glance.call_id,
+      name: "glance_fitness",
+      args: {},
+      preamble: flow.text.trim().slice(0, 2000),
+      output,
+    });
+    const nextBody = buildGeminiBody({
+      system: cont.system,
+      messages: cont.messages,
+      image: cont.image,
+      toolResult: cont.toolResult,
+      env,
+      delegateTool: DELEGATE_TOOL,
+      search: cont.search,
+      safety: cont.safety,
+    });
+    nextBody.contents = contents;
+    let upstream2;
+    try {
+      upstream2 = await fetch(geminiUrl(env), {
+        method: "POST",
+        headers: { "x-goog-api-key": env.GEMINI_API_KEY, "Content-Type": "application/json" },
+        body: JSON.stringify(nextBody),
+      });
+    } catch {
+      upstream2 = null;
+    }
+    if (!upstream2 || !upstream2.ok) {
+      if (!flow.sentText) throw new Error("这会儿没看成运动记录。");
+      send({
+        type: "done",
+        citations: flow.citations,
+        citationLabels: flow.labels,
+        provider: "gemini",
+        model: flow.modelVersion || geminiModel(env),
+      });
+      return;
+    }
+    await relayGemini(upstream2, send, env, { ...cont, allowGlance: false });
+    return;
+  }
   // 被 Google 的过滤器拦了、或者回复是空的：说清楚，不要让网页显示一句空话。
   const problem = geminiEndMessage(flow);
   if (problem) throw new Error(problem);
@@ -667,7 +776,7 @@ async function openGemini(request, messages, context, env, origin, toolResult, i
   const state = { search: env.GEMINI_SEARCH !== "off", safety: "off" };
   let last = null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const body = buildGeminiBody({ system, messages, image, toolResult, env, delegateTool: DELEGATE_TOOL, ...state });
+    const body = buildGeminiBody({ system, messages, image, toolResult, env, delegateTool: DELEGATE_TOOL, glanceTool: GLANCE_TOOL, ...state });
     let upstream;
     try {
       upstream = await fetch(geminiUrl(env), {
@@ -679,7 +788,22 @@ async function openGemini(request, messages, context, env, origin, toolResult, i
     } catch {
       return json({ error: "联系 Gemini 失败了。等一下再试。" }, 502, origin);
     }
-    if (upstream.ok) return sseResponse(origin, (send) => relayGemini(upstream, send, env), mindCtx);
+    if (upstream.ok) {
+      return sseResponse(
+        origin,
+        (send) =>
+          relayGemini(upstream, send, env, {
+            allowGlance: true,
+            system,
+            messages,
+            image,
+            toolResult,
+            search: state.search,
+            safety: state.safety,
+          }),
+        mindCtx,
+      );
+    }
     const text = await upstream.text();
     const classified = classifyGeminiError(upstream.status, text, env);
     last = { classified, text };
@@ -729,8 +853,9 @@ async function handleChat(request, env, origin, ctx) {
   } catch (err) {
     console.log("studio", err && err.message);
   }
-  // 健身记录：聊到运动时，把最近 7 天的摘要放进提示。永远由后端生成，不信网页传来的。
-  context.fitnessBlock = await fitnessPromptBlock(env, messages);
+  // 运动数字不放进每轮提示，也不采用网页传来的摘要。她想关心时调用 glance_fitness，由后端现查。
+  context.fitnessBlock = "";
+  context.fitnessGlance = true;
   let mindCtx = null;
   try {
     const prepared = await prepareMindContext(env, Date.now());

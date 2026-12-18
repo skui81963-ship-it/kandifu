@@ -464,26 +464,38 @@ export function summarize(data, today, days = 7) {
 const MARKER_HELP =
   "他告诉你他做了某项运动、而下面的手表数据里没有时（比如没戴手表），在回复最后单独一行写标记 [[workout:YYYY-MM-DD|运动类型|分钟|千卡|备注]]，千卡和备注不知道就留空，例如 [[workout:2026-12-03|俯卧撑|10||两组]]。手表已经同步过的运动不要再记一遍。";
 
-// 给 buildSystemPrompt 用的一整段。不相关、或者没有数据库时返回空字符串。
-export async function fitnessPromptBlock(env, messages, now = Date.now()) {
-  if (!env || !env.DB || !isFitnessRelevant(messages)) return "";
+const FITNESS_HEAD =
+  "【他的运动数据】来自他的 Apple Watch，通过快捷指令同步。这是你想关心他时看的一眼。不要把这些数字念成报告，最多自然提一两点；不想提就当没看过。不要评判身材，不要催他练，不要给医疗诊断。今天的数字可能还没同步完。";
+
+// 最近 7 天的运动摘要。没有数据库、或读失败时返回空字符串。不看对话内容。
+async function renderFitnessBlock(env, now) {
+  if (!env || !env.DB) return "";
   try {
     await ensureSchema(env);
     const tz = env.FITNESS_TZ || DEFAULT_TZ;
     const today = todayIn(tz, now);
     const data = await readRange(env, addDays(today, -6), today);
     const { lines, tail } = summarize(data, today, 7);
-    const head =
-      "【他的运动数据】来自他的 Apple Watch，通过快捷指令同步。只在聊到运动、睡眠、身体状态时自然地提一两点，像在乎他的人，不要像念报表；不要评判身材，不要催他练，不要给医疗诊断。今天的数字可能还没同步完。";
     if (!lines.length) {
-      return [head, "手表数据：最近 7 天还没有收到（可能还没设置同步，或者这几天没同步）。不要编造数字。", MARKER_HELP].join("\n");
+      return [FITNESS_HEAD, "手表数据：最近 7 天还没有收到（可能还没设置同步，或者这几天没同步）。不要编造数字。", MARKER_HELP].join("\n");
     }
     const sync = data.lastSyncAt ? `最近一次同步：${new Date(data.lastSyncAt).toISOString().slice(0, 16).replace("T", " ")} UTC。` : "";
-    return [head, ...lines, tail, sync, MARKER_HELP].filter(Boolean).join("\n");
+    return [FITNESS_HEAD, ...lines, tail, sync, MARKER_HELP].filter(Boolean).join("\n");
   } catch (err) {
     console.log("fitnessPromptBlock", err && err.message);
     return "";
   }
+}
+
+// 旧的按话题附带。聊天不再用它把数字塞进每轮提示。
+export async function fitnessPromptBlock(env, messages, now = Date.now()) {
+  if (!env || !env.DB || !isFitnessRelevant(messages)) return "";
+  return renderFitnessBlock(env, now);
+}
+
+// 她想关心时看的一眼。不看他这句有没有提到运动。
+export async function fitnessGlance(env, now = Date.now()) {
+  return renderFitnessBlock(env, now);
 }
 
 // ───────────────────────── 接口 ─────────────────────────
