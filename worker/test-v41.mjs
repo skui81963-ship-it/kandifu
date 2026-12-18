@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import worker, { DELEGATE_TOOL, mockDelegate, buildMockResumeReply, buildMockReply } from "./src/index.js";
-import { buildSystemPrompt, focusLines, HELPER } from "./persona.js";
+import { buildSystemPrompt, HELPER } from "./persona.js";
 import { focusDecision, FOCUS_RULES } from "./src/focus.js";
 import { runTick } from "./src/proactive.js";
 import { parseLocalSpec } from "./src/schedule.js";
@@ -87,27 +87,35 @@ await check("不再带学习计划、也不再「学太久劝休息」", () => {
   assert.equal(p.includes("劝休息"), false);
   assert.equal(p.includes("学太久"), false);
 });
-await check("标记说明里有学习专注的三个标记", () => {
-  const p = buildSystemPrompt({ card: CARD });
-  assert.match(p, /\[\[focus:start\]\]/);
-  assert.match(p, /\[\[focus:end\]\]/);
-  assert.match(p, /\[\[focus_note:/);
-});
-await check("专注状态：进行中 / 按钮刚结束 / 等收获", () => {
-  assert.deepEqual(focusLines({}), []);
-  assert.match(focusLines({ focus: { active: true, minutes: 25 } }).join(""), /专注了 25 分钟/);
-  const just = focusLines({ focus: { ended: { minutes: 40, justNow: true } } }).join("");
-  assert.match(just, /40 分钟/);
-  assert.match(just, /收获/);
-  assert.match(focusLines({ focus: { ended: { minutes: 40 } } }).join(""), /focus_note/);
-  // 网页传来的怪数字不进提示词
-  assert.equal(focusLines({ focus: { active: true, minutes: "abc" } }).join("").includes("abc"), false);
+await check("标记说明和专注状态不再写给模型", () => {
+  const p = buildSystemPrompt({
+    card: CARD,
+    focus: { active: true, minutes: 25, ended: { minutes: 40, justNow: true } },
+    notes: ["光合作用"],
+    checkins: ["背了单词"],
+    intent: "quiz",
+  });
+  assert.equal(p.includes("[[focus:start]]"), false);
+  assert.equal(p.includes("[[focus:end]]"), false);
+  assert.equal(p.includes("[[focus_note:"), false);
+  assert.equal(p.includes("学习专注模式"), false);
+  assert.equal(p.includes("收获"), false);
+  assert.equal(p.includes("最近的笔记"), false);
+  assert.equal(p.includes("最近的打卡"), false);
+  assert.equal(p.includes("（还没有）"), false);
+  assert.equal(p.includes("光合作用"), false);
+  assert.equal(p.includes("背了单词"), false);
+  assert.equal(p.includes("用户这次是来测验的"), false);
+  assert.equal(p.includes("根据下面的笔记"), false);
 });
 await check("小助手说明：学习 / 工作问题用 ask 交给 Cherry，不自己解题", () => {
   assert.match(HELPER, /Cherry Studio/);
   assert.match(HELPER, /kind="ask"/);
   assert.match(HELPER, /不要自己解答/);
   assert.match(HELPER, /queued_offline/);
+  assert.match(HELPER, /你可以玩他的电脑/);
+  assert.equal(HELPER.includes("管家"), false);
+  assert.match(HELPER, /delegate_to_agent/);
 });
 
 console.log("学习 / 工作问题交给小助手");
@@ -230,7 +238,7 @@ await check("数据库还没升级（没跑 0005）时 /api/focus 回 503，定�
   await putPersona(env, { card: CARD, memories: [], notes: [], recent: [] }, Date.now());
   await runTick(env, Date.now());
 });
-await check("定时任务：专注中满 45 分钟加一次油（进收件箱），不发「1 小时没理她」；最多 2 次", async () => {
+await check("定时任务：专注中不再加油，也不发「1 小时没理她」", async () => {
   const env = freshEnv();
   const t0 = at("2026-12-08 14:00");
   await putPersona(env, { card: CARD, memories: [], notes: [], recent: [] }, t0);
@@ -238,21 +246,16 @@ await check("定时任务：专注中满 45 分钟加一次油（进收件箱）
   let rep = await runTick(env, t0 + 30 * MIN);
   assert.equal(rep.focus, undefined);
   rep = await runTick(env, t0 + 46 * MIN);
-  assert.equal(rep.focus.cheer, true);
-  assert.match(rep.focus.text, /演示/);
-  const box = env.DB.raw.prepare("SELECT kind FROM outbox").all();
-  assert.deepEqual(box.map((b) => b.kind), ["focus"]);
-  // 同一分钟再跑：不重复
-  rep = await runTick(env, t0 + 46 * MIN);
   assert.equal(rep.focus, undefined);
-  // 70 分钟：平时这会儿会「1 小时没理她」，专注中不发
+  assert.deepEqual(env.DB.raw.prepare("SELECT kind FROM outbox").all().map((b) => b.kind), []);
+  // 70 分钟：平时这会儿会「1 小时没理她」，专注中仍不发
   rep = await runTick(env, t0 + 70 * MIN);
   assert.equal(rep.proactive, null);
   rep = await runTick(env, t0 + 92 * MIN);
-  assert.equal(rep.focus.cheer, true);
+  assert.equal(rep.focus, undefined);
   rep = await runTick(env, t0 + 200 * MIN);
   assert.equal(rep.focus, undefined);
-  assert.equal(env.DB.raw.prepare("SELECT COUNT(*) AS n FROM outbox WHERE kind = 'focus'").get().n, 2);
+  assert.equal(env.DB.raw.prepare("SELECT COUNT(*) AS n FROM outbox WHERE kind = 'focus'").get().n, 0);
 });
 await check("定时任务：专注开了 8 小时还没结束，自动当结束；结束后恢复「1 小时没理她」", async () => {
   const env = freshEnv();

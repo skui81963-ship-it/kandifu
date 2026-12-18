@@ -35,10 +35,6 @@ intensity 是 0 到 10，这件事让她有多触动。kind 是 ordinary（普�
 设提醒：只有他明确让你到点提醒他时（例如「明早 8 点叫我起床」「半小时后提醒我喝水」），按下面「现在的本地时间」算出具体的年月日和时分，写：
 [[remind:YYYY-MM-DD HH:mm|要提醒的事|once]]
 最后一段是重复方式：once（只一次）、daily（每天）、weekdays（工作日）、weekly（每周）。正文里用你自己的话答应他就行，不要复述标记。
-学习专注模式：
-- 只有他明确说要开始专注学习、进入学习专注模式时，在回复最后写 [[focus:start]]；只有他明确说学完了、要结束专注时，写 [[focus:end]]。
-- 写 [[focus:end]] 的那条回复里，用一句话问他这次有什么收获。
-- 他说了这次的收获以后，写 [[focus_note:用一句话概括他说的收获，不要换行]]，并在正文里给他正反馈。
 标记里面不要再写 ]]。
 链接必须来自搜索到的真实页面，不要编造网址。
 
@@ -46,7 +42,7 @@ intensity 是 0 到 10，这件事让她有多触动。kind 是 ordinary（普�
 不要写动作，也不要旁白。不要用括号、方括号或星号描写表情和动作，例如不要写（笑）（低头）【抱住】*点头*。他看见的是纯文本。上面的程序标记仍然放在回复最后，那些行他看不见。`;
 
 export const HELPER = `【本机小助手（Cherry Studio）】
-你可以用 delegate_to_agent 把事情交给用户电脑上的小助手（Cherry Studio 里的 AI 助手，能解题、写代码、查报错、做 PPT、写和改文件、运行命令）。你像管家一样替他调度小助手。
+你可以用 delegate_to_agent 把事情交给用户电脑上的小助手（Cherry Studio 里的 AI 助手，能解题、写代码、查报错、做 PPT、写和改文件、运行命令）。你可以玩他的电脑。
 - 他问学习或工作上的具体问题（解题、作业、写代码、查报错、工作任务）时，不要自己解答，用 kind="ask" 交给小助手。task 里把他的问题完整写清楚（题目、代码、报错原文都带上）。这种不用他确认，会直接发出去。
 - 他明确请你在他电脑上做出或处理某样东西（做 PPT、写文档、改文件、跑命令）时，用 kind="make"。他会先看到确认框，点了确认小助手才会动手，而且只在他的任务文件夹里干活。task 要写清楚要做什么、文件类型、文件名和内容要求。
 - 闲聊、情绪和日常的话都自己来，不要派活。
@@ -60,18 +56,6 @@ function clip(value, max) {
   const text = String(value || "").replace(/\s+/g, " ").trim();
   if (!text) return "";
   return text.length > max ? text.slice(0, max) + "…" : text;
-}
-
-function asList(value, maxItems, maxLen) {
-  if (!Array.isArray(value)) return [];
-  const out = [];
-  for (const item of value) {
-    if (out.length >= maxItems) break;
-    if (typeof item !== "string") continue;
-    const text = clip(item, maxLen);
-    if (text) out.push(text);
-  }
-  return out;
 }
 
 function nickname(card, key) {
@@ -161,33 +145,6 @@ function renderCard(card) {
   return lines.join("\n");
 }
 
-function minutesOf(value) {
-  const n = Math.round(Number(value));
-  return Number.isFinite(n) && n >= 0 && n < 24 * 60 ? n : null;
-}
-
-// 学习专注模式的状态（网页带来）。这里只写给模型看的情况说明，不写她该说的台词。
-export function focusLines(ctx) {
-  const focus = ctx && ctx.focus && typeof ctx.focus === "object" ? ctx.focus : null;
-  if (!focus) return [];
-  const out = [];
-  if (focus.active === true) {
-    const m = minutesOf(focus.minutes);
-    out.push(`他现在在学习专注模式里${m === null ? "" : "，已经专注了 " + m + " 分钟"}。`);
-    out.push("他要是说要结束专注，写 [[focus:end]]。不要再写 [[focus:start]]。");
-  }
-  const ended = focus.ended && typeof focus.ended === "object" ? focus.ended : null;
-  if (ended) {
-    const m = minutesOf(ended.minutes);
-    if (ended.justNow === true) {
-      out.push(`他刚点了「结束专注」，这段学习专注一共 ${m === null ? "若干" : m} 分钟。这条回复里用你自己的口吻，用一句话问他这次有什么收获。不要写 [[focus:end]]。`);
-    } else {
-      out.push(`他刚结束了一段 ${m === null ? "若干" : m} 分钟的学习专注，你已经问过他这次有什么收获。如果他这条是在说收获，写 [[focus_note:…]] 并给他正反馈；如果他在说别的，就正常回应，不用追问。`);
-    }
-  }
-  return out;
-}
-
 export function buildSystemPrompt(context) {
   const ctx = context && typeof context === "object" ? context : {};
   const card = normalizeCard(ctx.card);
@@ -196,20 +153,12 @@ export function buildSystemPrompt(context) {
   if (ctx.localNow) {
     lines.push("现在的本地时间（设提醒时按这个算）：" + clip(ctx.localNow, 40) + (ctx.tz ? "，时区 " + clip(ctx.tz, 64) : ""));
   }
-  const focus = focusLines(ctx);
-  if (focus.length) lines.push(...focus);
-  if (ctx.intent === "quiz") {
-    lines.push("用户这次是来测验的。根据下面的笔记，一次只出一道小题，先不要给答案。笔记太少就先说明，请用户挑一个刚学的点。");
-  }
-  const notes = asList(ctx.notes, 8, 300);
-  const checkins = asList(ctx.checkins, 5, 160);
   // 旧的本地记忆列表不再喂给她。记忆球由后端放在 mindBlock 里，没有就从空的开始。
   if (typeof ctx.mindBlock === "string" && ctx.mindBlock) lines.push("", ctx.mindBlock);
-  lines.push("", "最近的笔记：");
-  lines.push(notes.length ? notes.map((item) => "- " + item).join("\n") : "- （还没有）");
-  lines.push("", "最近的打卡：");
-  lines.push(checkins.length ? checkins.map((item) => "- " + item).join("\n") : "- （还没有）");
-  // 健身记录（worker/fitness.js 生成）。没聊到运动时是空的。
+  // 聊天才带这一句。数字不在这里，她想看时自己调用 glance_fitness。主动消息不设这个标记。
+  if (ctx.fitnessGlance === true) {
+    lines.push("", "【运动记录】想关心他的身体、睡眠或运动时，可以调用 glance_fitness 看最近 7 天一眼。不要每轮都调用，也不要把看到的数字念成报告。");
+  }
   if (typeof ctx.fitnessBlock === "string" && ctx.fitnessBlock) lines.push("", ctx.fitnessBlock.slice(0, 2400));
   // 动作库：只有这次带来了目录才加。不改上面的基本规则和角色卡。
   const studio = studioLines(ctx.studio);

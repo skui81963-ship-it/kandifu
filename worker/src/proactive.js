@@ -5,7 +5,7 @@ import { buildSystemPrompt } from "../persona.js";
 import { prepareMindContext, noteRecall } from "./mindstore.js";
 import { stripActions } from "./mind.js";
 import { decide, describeLocal, nextRepeat, HOUR, inQuiet, localParts, normalizePrefs } from "./schedule.js";
-import { focusActive, focusDecision, claimCheer, setFocus } from "./focus.js";
+import { focusActive, focusDecision, setFocus } from "./focus.js";
 import {
   getPersona,
   getPrefs,
@@ -22,8 +22,6 @@ const FALLBACK = {
   morning: "早呀，醒了没？",
   night: "该睡啦，晚安。",
   ping: "在忙吗？想你了。",
-  // 学习专注时的加油：模型写不出来时不发保底句（不替她编台词），见 runTick。
-  focus: "",
 };
 
 function instructionFor(kind, info) {
@@ -37,9 +35,6 @@ function instructionFor(kind, info) {
   }
   if (kind === "night") {
     return `【这一条不是在回复他】现在是他那边的晚上（${info.local}），该睡觉了。主动跟他道晚安，催他早点睡，温柔一点。${common}`;
-  }
-  if (kind === "focus") {
-    return `【这一条不是在回复他】他正在学习专注模式里，已经专注了 ${info.minutes} 分钟（现在是 ${info.local}）。用你平时的口气给他加一句油。不要问问题，不要让他回复，不要打断他太久，不要提学习计划。${common}`;
   }
   return `【这一条不是在回复他】他已经有 ${info.idle} 分钟没跟你说话了（现在是 ${info.local}）。你主动找他说一句：可以接着刚才的话题、问问他在干嘛、撒个娇或分享你此刻的念头。不要查岗，不要抱怨他不回，不要问他安不安全。${common}`;
 }
@@ -71,7 +66,7 @@ export function cleanReply(text) {
 export async function writeMessage(env, kind, persona, prefs, now, info = {}) {
   const local = describeLocal(now, prefs.tz);
   const fallback = kind === "reminder" ? `⏰ ${info.text}` : FALLBACK[kind] || "";
-  if (!env.XAI_API_KEY) return `[演示] ${fallback || (kind === "focus" ? "（这里是学习专注时她的加油，真模型会按角色卡来写）" : "")}`;
+  if (!env.XAI_API_KEY) return `[演示] ${fallback}`;
   let mindBlock = "";
   let recallIds = [];
   try {
@@ -170,7 +165,8 @@ export async function runTick(env, now, { log } = {}) {
     }
   }
 
-  // 2. 学习专注：偶尔加个油；专注期间不发「1 小时没理她」。
+  // 2. 学习专注时的加油先全部关掉。专注期间仍不发「1 小时没理她」；
+  // 开太久忘了结束就当它结束，免得这条一直压着别的主动消息。
   await ensure();
   const s = await getState(env);
   let focusing = focusActive(s);
@@ -182,14 +178,6 @@ export async function runTick(env, now, { log } = {}) {
       await setFocus(env, false, now);
       focusing = false;
       report.focus = { stale: true };
-    } else if (what === "cheer" && persona && (await claimCheer(env, s, now))) {
-      const minutes = Math.round((now - s.focus_started_at) / 60000);
-      const text = await writeMessage(env, "focus", persona, prefs, now, { minutes });
-      // 写不出来就不发，不用保底句替她说话。
-      if (text) {
-        const sent = await deliver(env, "focus", text, now, persona);
-        report.focus = { cheer: true, text, pushes: sent.pushes };
-      } else report.focus = { cheer: false };
     }
   }
 

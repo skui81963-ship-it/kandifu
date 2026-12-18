@@ -120,9 +120,24 @@ function safeArgs(raw) {
   }
 }
 
+// 把一次函数调用和它的结果接进 contents，给「她看了一眼再接着说」用。
+export function withFunctionResult(contents, { id, name, args, preamble, output }) {
+  const call = {
+    functionCall: { id, name, args: args && typeof args === "object" ? args : {} },
+    thoughtSignature: SKIP_SIGNATURE,
+  };
+  const modelParts = preamble ? [{ text: preamble }, call] : [call];
+  contents.push({ role: "model", parts: modelParts });
+  contents.push({
+    role: "user",
+    parts: [{ functionResponse: { id, name, response: responseObject(typeof output === "string" ? output : JSON.stringify(output ?? "")) } }],
+  });
+  return contents;
+}
+
 // search：要不要带 Google 搜索（免费档不提供联网搜索，见 openGemini 里的退路）。
 // safety："off"（默认，最松）或 "none"（退一步的老写法）。
-export function buildGeminiBody({ system, messages, image, toolResult, env, delegateTool, search = true, safety = "off" }) {
+export function buildGeminiBody({ system, messages, image, toolResult, env, delegateTool, glanceTool, search = true, safety = "off" }) {
   const body = {
     systemInstruction: { parts: [{ text: system }] },
     contents: toGeminiContents(messages, image, toolResult),
@@ -130,7 +145,9 @@ export function buildGeminiBody({ system, messages, image, toolResult, env, dele
     tools: [],
   };
   if (search) body.tools.push({ googleSearch: {} });
-  body.tools.push({ functionDeclarations: [geminiFunctionDeclaration(delegateTool)] });
+  const declarations = [geminiFunctionDeclaration(delegateTool)];
+  if (glanceTool) declarations.push(geminiFunctionDeclaration(glanceTool));
+  body.tools.push({ functionDeclarations: declarations });
   // 官方文档（tool-combination）：内置搜索和自定义函数放在同一次请求里，必须打开这个开关。
   if (search) body.toolConfig = { includeServerSideToolInvocations: true };
   // 和 Grok 的 reasoning low 对应：思考档位默认 low，让聊天更快。GEMINI_THINKING 设成 off 就不发这一项
@@ -272,6 +289,12 @@ export function handleGeminiFrame(frame, send, flow) {
       }
       continue;
     }
+    if (part.functionCall && part.functionCall.name === "glance_fitness") {
+      if (!flow.glance) {
+        flow.glance = { call_id: String(part.functionCall.id || "gemini-glance").slice(0, 200) };
+      }
+      continue;
+    }
     if (part.functionCall && part.functionCall.name === "delegate_to_agent") {
       // 一次只派一件活。
       if (!flow.call) {
@@ -302,7 +325,7 @@ export function handleGeminiFrame(frame, send, flow) {
 }
 
 export function newGeminiFlow(env) {
-  return { env, sentText: false, text: "", call: null, citations: [], labels: [], finish: "", blockReason: "", modelVersion: "" };
+  return { env, sentText: false, text: "", call: null, glance: null, citations: [], labels: [], finish: "", blockReason: "", modelVersion: "" };
 }
 
 // 流读完以后：如果被拦了或是空的，说明白；否则正常收尾。
