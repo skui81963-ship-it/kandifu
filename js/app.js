@@ -1065,6 +1065,15 @@ function updateAgentCard(id) {
   else renderChat();
 }
 
+function agentConfirmNote(subdir) {
+  const folder = String(subdir || "").trim();
+  if (!folder) return "点确认后，小助手会从你电脑的用户文件夹开始，可以新建、修改文件和运行命令。";
+  if (/^[A-Za-z]:[\\/]/.test(folder)) {
+    return "点确认后，小助手可以在这个文件夹里新建、修改文件和运行命令：";
+  }
+  return "点确认后，小助手可以在任务文件夹里的「" + folder + "」中新建、修改文件和运行命令。";
+}
+
 function agentNode(message) {
   const card = message.agent;
   const wrap = document.createElement("article");
@@ -1085,9 +1094,17 @@ function agentNode(message) {
   box.appendChild(task);
   const note = document.createElement("p");
   note.className = "agent-note";
-  note.textContent =
-    "点确认后，小助手可以在任务文件夹" + (card.subdir ? "里的「" + card.subdir + "」" : "") + "里新建、修改文件和运行命令。";
-  if (needsConfirm) box.appendChild(note);
+  note.textContent = agentConfirmNote(card.subdir);
+  if (needsConfirm) {
+    box.appendChild(note);
+    const folder = String(card.subdir || "").trim();
+    if (/^[A-Za-z]:[\\/]/.test(folder)) {
+      const pathLine = document.createElement("p");
+      pathLine.className = "agent-folder";
+      pathLine.textContent = folder;
+      box.appendChild(pathLine);
+    }
+  }
   if (needsConfirm) {
     const row = document.createElement("div");
     row.className = "agent-actions";

@@ -144,7 +144,7 @@ await check("取消：没被取走的能取消，桥再送结果会被拒；已�
 await check("坏数据：空任务、跑出去的子文件夹、不存在的任务、排太多", async () => {
   const env = freshEnv();
   assert.equal((await web(env, "/api/agent/jobs", { method: "POST", body: { task: "  " } })).status, 400);
-  for (const subdir of ["../x", "/etc", "C:/Windows", "a/../../b"]) {
+  for (const subdir of ["../x", "/etc", "a/../../b", "C:Windows", "C:\\Users\\devogreen\\..\\Windows"]) {
     assert.equal((await web(env, "/api/agent/jobs", { method: "POST", body: { task: "x", subdir } })).status, 400, subdir);
   }
   assert.equal((await web(env, "/api/agent/jobs/00000000-0000-0000-0000-000000000000")).status, 404);
@@ -152,6 +152,19 @@ await check("坏数据：空任务、跑出去的子文件夹、不存在的任�
   const full = await web(env, "/api/agent/jobs", { method: "POST", body: { task: "第六件" } });
   assert.equal(full.status, 429);
   assert.equal(full.body.code, "queue_full");
+});
+
+await check("文件夹：相对路径仍可用，Windows 绝对路径也能建任务并交给桥", async () => {
+  const env = freshEnv();
+  const cases = ["ppt/week1", "C:\\Users\\devogreen", "C:/Users/devogreen/Desktop", "D:\\资料", "W:\\share", ""];
+  for (const subdir of cases) {
+    const created = await web(env, "/api/agent/jobs", { method: "POST", body: { task: "folder " + (subdir || "default"), subdir } });
+    assert.equal(created.status, 201, subdir || "(empty)");
+    assert.equal(created.body.subdir, subdir);
+    const claimed = (await bridge(env, "/bridge/jobs/claim")).body.job;
+    assert.equal(claimed.subdir, subdir);
+    await bridge(env, `/bridge/jobs/${claimed.id}/result`, { body: { status: "done", result: { status: "done", answer: "ok" } } });
+  }
 });
 
 await check("按顺序取：先建的先做", async () => {

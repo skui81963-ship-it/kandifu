@@ -75,11 +75,15 @@ export function fitResult(result) {
 function cleanTask(value) {
   return String(value || "").trim().slice(0, 8000);
 }
-function cleanSubdir(value) {
-  const text = String(value || "").trim().replace(/\\/g, "/");
-  if (!text) return "";
-  // 只要简单的相对路径；真正的「不许跑出工作区」由小助手桥再检查一次。
-  if (text.length > 120 || text.startsWith("/") || /^[A-Za-z]:/.test(text) || text.split("/").includes("..")) return null;
+// 相对路径仍落在 kandifu-tasks 里；Windows 绝对路径（C:\、D:\、W:\ …）原样交给桥，由桥确认文件夹存在。
+export function cleanSubdir(value) {
+  const raw = String(value || "").trim();
+  if (!raw) return "";
+  if (raw.length > 260 || raw.includes("\0") || raw.split(/[\\/]/).includes("..")) return null;
+  if (/^[A-Za-z]:[\\/]/.test(raw)) return raw;
+  const text = raw.replace(/\\/g, "/");
+  // 相对路径：不要盘符、不要以 / 开头。真正能不能用，桥还会再检查一次。
+  if (!text || text.startsWith("/") || /^[A-Za-z]:/.test(text)) return null;
   return text;
 }
 
@@ -217,7 +221,7 @@ export async function handleAgentJobs(request, env, url, origin, json, { now = D
     const task = cleanTask(data.task);
     const subdir = cleanSubdir(data.subdir);
     if (!task) return json({ error: "任务是空的。" }, 400, origin);
-    if (subdir === null) return json({ error: "子文件夹必须是任务文件夹里面的简单名字。" }, 400, origin);
+    if (subdir === null) return json({ error: "文件夹路径不对。相对路径写在任务文件夹里，绝对路径用 C:\\ 这样的 Windows 路径。" }, 400, origin);
     // 防止一下子塞满：同时最多 5 条还没做完的。
     const open = await env.DB.prepare("SELECT COUNT(*) AS n FROM agent_jobs WHERE status IN ('pending', 'claimed')").first();
     if (open && open.n >= 5) return json({ error: "电脑那边已经排了好几件事，先等它们做完。", code: "queue_full" }, 429, origin);

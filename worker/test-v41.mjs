@@ -116,6 +116,9 @@ await check("小助手说明：学习 / 工作问题用 ask 交给 Cherry，不�
   assert.match(HELPER, /你可以玩他的电脑/);
   assert.equal(HELPER.includes("管家"), false);
   assert.match(HELPER, /delegate_to_agent/);
+  assert.match(HELPER, /确认框/);
+  assert.match(HELPER, /绝对路径/);
+  assert.equal(HELPER.includes("只在他的任务文件夹里干活"), false);
 });
 
 console.log("学习 / 工作问题交给小助手");
