@@ -389,6 +389,40 @@ await check("她想派活时，后端不执行任何东西，只发确认事件�
     assert.equal(confirm.pending.preamble, "好呀，交给小助手。");
     assert.equal(confirm.pending.name, "delegate_to_agent");
     assert.equal(events.at(-1).type, "done");
+    assert.match(captured.tools.find((tool) => tool.name === "delegate_to_agent").parameters.properties.subdir.description, /绝对路径/);
+    assert.match(captured.input[0].content, /确认框/);
+    assert.equal(captured.input[0].content.includes("只在他的任务文件夹里干活"), false);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+await check("派活时 Windows 绝对路径会留在确认事件里，相对路径也不丢", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    const subdir = body.input.at(-1).content.includes("桌面") ? "C:\\Users\\devogreen\\Desktop" : "ppt";
+    const call = {
+      type: "function_call",
+      call_id: "call_abs",
+      name: "delegate_to_agent",
+      arguments: JSON.stringify({ task: "整理文件夹", subdir }),
+    };
+    const sse = "data: " + JSON.stringify({ type: "response.output_item.done", item: call }) + "\n\n";
+    return new Response(sse, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+  };
+  try {
+    const abs = await worker.fetch(
+      request("/api/chat", {
+        method: "POST",
+        origin: "http://127.0.0.1:5500",
+        body: { messages: [{ role: "user", content: "帮我整理桌面" }] },
+      }),
+      { XAI_API_KEY: "sk-test-secret" },
+    );
+    const absConfirm = (await readEvents(abs)).find((event) => event.type === "agent_confirm");
+    assert.equal(absConfirm.subdir, "C:\\Users\\devogreen\\Desktop");
+    assert.equal(JSON.parse(absConfirm.pending.arguments).subdir, "C:\\Users\\devogreen\\Desktop");
   } finally {
     globalThis.fetch = original;
   }

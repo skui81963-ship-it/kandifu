@@ -8,7 +8,7 @@ import { handleFitness, healthTokenBypass, fitnessGlance } from "../fitness.js";
 import { handleV2, afterChat, cloudReady } from "./v2.js";
 import { pushReady } from "./push.js";
 import { runTick } from "./proactive.js";
-import { handleAgentJobs, cleanupAgentJobs } from "./agentjobs.js";
+import { handleAgentJobs, cleanupAgentJobs, cleanSubdir } from "./agentjobs.js";
 import { handleAgentFiles, cleanupAgentFiles } from "./agentfiles.js";
 import { commitChatTurn, handleMind, prepareMindContext, runNightlyDream } from "./mindstore.js";
 import { createSpeechGate } from "./mind.js";
@@ -62,11 +62,14 @@ export const DELEGATE_TOOL = {
         type: "string",
         description:
           "交给小助手的完整任务说明，用简体中文写清楚：要做什么、文件类型和文件名、内容和页数要求。" +
-          "文件都保存在小助手的当前文件夹里。不要写用户的隐私信息。",
+          "文件保存在这次指定的文件夹里。不要写用户的隐私信息。",
       },
       subdir: {
         type: "string",
-        description: "可选。工作区里的子文件夹名，例如 ppt。不要用绝对路径或 ..。",
+        description:
+          "可选。不写时从他的用户文件夹开始（C:\\Users\\devogreen）。" +
+          "相对路径例如 ppt，仍在 kandifu-tasks 里。" +
+          "也可以写他电脑上已有的绝对路径，例如 C:\\Users\\devogreen、D:\\资料、W:\\share。不要用 ..。",
       },
       kind: {
         type: "string",
@@ -103,9 +106,9 @@ function parseDelegateArgs(raw) {
     args = {};
   }
   const task = String(args.task || "").trim().slice(0, 4000);
-  const subdir = typeof args.subdir === "string" ? args.subdir.trim().slice(0, 100) : "";
+  const cleaned = cleanSubdir(typeof args.subdir === "string" ? args.subdir : "");
   const kind = args.kind === "ask" ? "ask" : "make";
-  return { task, subdir: /^[\w\u4e00-\u9fa5 .-]*$/.test(subdir) && !subdir.includes("..") ? subdir : "", kind };
+  return { task, subdir: cleaned === null ? "" : cleaned, kind };
 }
 
 // 网页送回来的「小助手结果」。只接受我们自己发出去的那种工具调用。

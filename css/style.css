@@ -1269,7 +1269,18 @@ code {
   max-height: 220px;
   overflow: auto;
 }
-.agent-note, .agent-files { margin: 6px 0 0; color: var(--muted); font-size: 0.88rem; }
+.agent-note, .agent-files { margin: 6px 0 0; color: var(--muted); font-size: 0.88rem; word-break: break-word; }
+.agent-folder {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.7);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  word-break: break-all;
+  overflow-wrap: anywhere;
+}
 .agent-progress { margin: 6px 0 0; color: var(--ink); }
 /* 交给小助手的问题：完整回答收在卡片里，点开看 */
 .agent-answer { margin: 8px 0 0; }
@@ -1288,7 +1299,7 @@ code {
 .agent-card.failed .agent-progress { color: var(--danger); }
 .agent-card.declined { opacity: 0.75; }
 .agent-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 12px; }
-.agent-actions .btn { min-width: 84px; }
+.agent-actions .btn { min-width: 84px; min-height: 44px; }
 .agent-card:not(.confirm) .agent-task { max-height: 72px; font-size: 0.9rem; }
 
 /* 手机远程：电脑做出来、传回手机的文件 */
