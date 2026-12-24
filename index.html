@@ -34,10 +34,19 @@
     <link rel="icon" href="assets/placeholder.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <!-- 字体很大，先不挡住甜甜圈和画面下载；到了再用，字体会换成原来的样子。 -->
     <link
       href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@600&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
     />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@600&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
     <link rel="stylesheet" href="css/style.css" />
     <link rel="stylesheet" href="css/fitness.css" />
     <link rel="stylesheet" href="css/image.css" />
@@ -348,14 +357,15 @@
     </div>
 
     <script src="js/config.js"></script>
+    <!-- 画面下载不依赖后面的聊天脚本。先开始下图，才能和其余脚本同时进行。 -->
+    <script src="js/loader.js"></script>
+    <script src="js/scene.js"></script>
     <script src="js/storage.js"></script>
     <script src="js/card.js"></script>
     <script src="js/api.js"></script>
     <script src="js/cloud.js"></script>
     <script src="js/chat-sync.js"></script>
     <script src="js/image.js"></script>
-    <script src="js/loader.js"></script>
-    <script src="js/scene.js"></script>
     <script src="js/app.js"></script>
     <script src="js/console.js"></script>
     <script src="js/agent-remote.js"></script>

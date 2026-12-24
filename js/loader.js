@@ -96,7 +96,7 @@
       finishHide();
       return;
     }
-    window.setTimeout(finishHide, 220);
+    window.setTimeout(finishHide, 160);
   }
 
   function begin(count) {
@@ -126,7 +126,7 @@
     draw();
     syncAria();
     window.requestAnimationFrame(() => {
-      window.setTimeout(hide, 180);
+      window.setTimeout(hide, 80);
     });
   }
 

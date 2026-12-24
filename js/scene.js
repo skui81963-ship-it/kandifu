@@ -47,23 +47,77 @@
     return Boolean(pack && pack.poses.length);
   }
 
+  function readAccessCode() {
+    try {
+      if (typeof accessCode === "function") {
+        const code = accessCode();
+        if (code) return code;
+      }
+    } catch {
+      /* app.js 还没到时，改从本机抽屉读 */
+    }
+    try {
+      return localStorage.getItem("studybuddy.accessCode") || "";
+    } catch {
+      return "";
+    }
+  }
+
   function headers() {
     const headers = {};
-    try {
-      const code = typeof accessCode === "function" ? accessCode() : "";
-      if (code) headers["X-Access-Code"] = code;
-    } catch {
-      /* 没口令就空着 */
-    }
+    const code = readAccessCode();
+    if (code) headers["X-Access-Code"] = code;
     return headers;
+  }
+
+  function cleanBase(url) {
+    const base = String(url || "").trim().replace(/\/$/, "");
+    return !base || /[<>]/.test(base) ? "" : base;
   }
 
   function worker() {
     try {
-      return typeof workerBase === "function" ? workerBase() : "";
+      if (typeof workerBase === "function") {
+        const base = cleanBase(workerBase());
+        if (base) return base;
+      }
+    } catch {
+      /* app.js 还没到 */
+    }
+    try {
+      const raw = localStorage.getItem("studybuddy.v1");
+      const data = raw ? JSON.parse(raw) : null;
+      const override = data && data.settings ? cleanBase(data.settings.workerUrl) : "";
+      if (override) return override;
+    } catch {
+      /* 读不到覆盖地址就用文件里的默认值 */
+    }
+    try {
+      return cleanBase(window.STUDY_CONFIG && window.STUDY_CONFIG.workerUrl);
     } catch {
       return "";
     }
+  }
+
+  function isLocalHost() {
+    const host = location.hostname || "";
+    if (/^(127\.0\.0\.1|localhost|\[::1\])$/.test(host)) return true;
+    try {
+      return /^(127\.0\.0\.1|localhost|\[::1\])$/.test(new URL(location.href).hostname);
+    } catch {
+      return false;
+    }
+  }
+
+  function waitForDocument() {
+    if (document.readyState !== "loading") return Promise.resolve();
+    return new Promise((resolve) => {
+      document.addEventListener("DOMContentLoaded", () => resolve(), { once: true });
+    });
+  }
+
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
   const objectWait = new Map();
@@ -123,7 +177,7 @@
     const task = (async () => {
       const base = worker();
       if (!base) return "";
-      const res = await fetchWithTimeout(base + url, { headers: headers() });
+      const res = await fetchWithTimeout(base + url, { headers: headers(), cache: "default" });
       if (!res.ok) return "";
       return URL.createObjectURL(await res.blob());
     })();
@@ -571,9 +625,13 @@
   }
 
   async function loadLocal() {
+    // 线上没有这份本地清单。Pages 会把未知路径回成首页 HTML，既浪费下载，也会让后面的请求抢跑。
+    if (!isLocalHost()) return null;
     try {
       const res = await fetchWithTimeout("dev-private/manifest.json", { cache: "no-store" });
       if (!res.ok) return null;
+      const type = res.headers && typeof res.headers.get === "function" ? res.headers.get("content-type") || "" : "";
+      if (type && !/json/i.test(type)) return null;
       return hydrate(await res.json(), "dev-private/");
     } catch {
       return null;
@@ -581,15 +639,27 @@
   }
 
   async function loadWorker() {
-    const base = worker();
-    if (!base) return null;
-    try {
-      const res = await fetchWithTimeout(base + "/api/studio", { headers: headers() });
-      if (!res.ok) return null;
-      return hydrate(await res.json(), "");
-    } catch {
-      return null;
+    const started = Date.now();
+    while (Date.now() - started < 8000) {
+      const base = worker();
+      if (!base) {
+        await sleep(40);
+        continue;
+      }
+      try {
+        const res = await fetchWithTimeout(base + "/api/studio", { headers: headers(), cache: "no-store" });
+        // 口令还没读到、后面的脚本也还没到时，不要当成加载结束。
+        if (res.status === 401 && !readAccessCode() && document.readyState === "loading") {
+          await sleep(40);
+          continue;
+        }
+        if (!res.ok) return null;
+        return hydrate(await res.json(), "");
+      } catch {
+        await sleep(80);
+      }
     }
+    return null;
   }
 
   function catalogForPrompt() {
@@ -730,13 +800,17 @@
     try {
       pack = await loadLocal();
       if (!pack) pack = await loadWorker();
-      if (!pack) return;
-      mount();
-      if (typeof applyBuddy === "function") applyBuddy();
-      warmRest();
+      if (pack) {
+        mount();
+        if (typeof applyBuddy === "function") applyBuddy();
+        warmRest();
+      }
     } catch {
       /* 图没齐也要揭开加载层，避免一直停在甜甜圈 */
     } finally {
+      // 后面的聊天脚本还没到时，即使图已经下完，也先留着甜甜圈，避免进到一半的页面。
+      await waitForDocument();
+      if (pack && typeof applyBuddy === "function") applyBuddy();
       boot().finish();
     }
   }

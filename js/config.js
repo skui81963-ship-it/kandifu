@@ -27,4 +27,15 @@
   window.STUDY_CONFIG.workerUrl = local
     ? window.STUDY_CONFIG.localWorkerUrl
     : window.STUDY_CONFIG.productionWorkerUrl;
+
+  // 画面清单和图片都从后端来。尽早连上，后面下载能少等一轮握手。
+  try {
+    var pre = document.createElement("link");
+    pre.rel = "preconnect";
+    pre.href = window.STUDY_CONFIG.workerUrl;
+    pre.crossOrigin = "anonymous";
+    document.head.appendChild(pre);
+  } catch (e) {
+    /* 预连接失败也不挡打开页面 */
+  }
 })();
