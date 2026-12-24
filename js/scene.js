@@ -128,6 +128,65 @@
     return pose ? pose.src : "";
   }
 
+  // 定稿是 p0。其余表情画得更小、头顶更低，只在显示时放大并挪到定稿的头部。
+  // 不改图片。坐标是 1456×2912 画布上的头顶中心，来自对照图推算。
+  const FIGURE_W = 1456;
+  const FIGURE_H = 2912;
+  const FIGURE_REF = { x: 741.6, y: 10 };
+  const FIGURE_FIT = {
+    p1: { scale: 1.048, x: 745.1, y: 0 },
+    p2: { scale: 1.086, x: 744.1, y: 110 },
+    p3: { scale: 1.086, x: 742.6, y: 128 },
+    p4: { scale: 1.086, x: 743.6, y: 128 },
+    p5: { scale: 1.086, x: 742.6, y: 128 },
+    p6: { scale: 1.086, x: 742.6, y: 128 },
+    p7: { scale: 1.086, x: 743.6, y: 128 },
+    p8: { scale: 1.086, x: 743.1, y: 128 },
+  };
+
+  function clearFigureFit(img) {
+    if (!img) return;
+    img.style.transform = "";
+    img.style.transformOrigin = "";
+  }
+
+  function figurePoint(ix, iy, box, mobile) {
+    if (mobile) {
+      const scale = Math.min(box.width / FIGURE_W, box.height / FIGURE_H);
+      const drawnW = FIGURE_W * scale;
+      const drawnH = FIGURE_H * scale;
+      return {
+        x: (box.width - drawnW) / 2 + ix * scale,
+        y: box.height - drawnH + iy * scale,
+      };
+    }
+    return {
+      x: (ix / FIGURE_W) * box.width,
+      y: (iy / FIGURE_H) * box.height,
+    };
+  }
+
+  function applyFigureFit() {
+    const img = $("scene-figure");
+    const fit = $("scene-fit");
+    if (!img || !fit || fit.hidden) return;
+    const spec = FIGURE_FIT[poseId];
+    // 定稿和库里的平时那张都不加 transform，避免显示被重采样。
+    if (!spec || !pack || poseId === "p0" || poseId === pack.fallbackId) {
+      clearFigureFit(img);
+      return;
+    }
+    const box = fit.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    const mobile = window.matchMedia("(max-width: 899px)").matches;
+    const origin = figurePoint(FIGURE_REF.x, FIGURE_REF.y, box, mobile);
+    const here = figurePoint(spec.x, spec.y, box, mobile);
+    const tx = spec.scale * (origin.x - here.x);
+    const ty = spec.scale * (origin.y - here.y);
+    img.style.transformOrigin = origin.x + "px " + origin.y + "px";
+    img.style.transform = "translate(" + tx + "px, " + ty + "px) scale(" + spec.scale + ")";
+  }
+
   function rememberPose(pose) {
     if (!pose) return;
     const chair = $("scene-chair");
@@ -158,6 +217,7 @@
       const chair = $("scene-chair");
       if (chair) chair.style.transform = "translate(0%, 0%)";
     }
+    applyFigureFit();
   }
 
   function dropPose(pose) {
@@ -345,6 +405,10 @@
       saved = "";
     }
     applyPose(saved);
+    const figure = $("scene-figure");
+    if (figure) figure.addEventListener("load", applyFigureFit);
+    window.addEventListener("resize", applyFigureFit);
+    window.addEventListener("orientationchange", applyFigureFit);
   }
 
   function savedPoseId() {
