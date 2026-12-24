@@ -13,6 +13,7 @@ import {
   MIN_CALL_YUAN,
   budgetAllows,
   capYuan,
+  hasCap,
   chargeYuan,
   decisionMessages,
   doseLine,
@@ -564,10 +565,13 @@ export async function glanceView(env, now = Date.now()) {
     : canGlance
       ? "他的电脑开着。"
       : "他的电脑开着，但这台桥还不能替她打开浏览器。";
+  const spendLine = hasCap(cap)
+    ? `花费：本月 ${yuanText(state.spent)} / ${yuanText(cap)}。`
+    : `花费：本月 ${yuanText(state.spent)}。`;
   const lines = [
     `想动的劲：${state.urge.toFixed(2)} / 1。${computerLine}`,
     moodLine,
-    `花费：本月 ${yuanText(state.spent)} / ${yuanText(cap)}。`,
+    spendLine,
   ];
   return {
     console: true,
@@ -579,7 +583,7 @@ export async function glanceView(env, now = Date.now()) {
       spentYuan: state.spent,
       capYuan: cap,
       calls: state.calls,
-      blocked: !budgetAllows(state.spent, cap, MIN_CALL_YUAN),
+      blocked: hasCap(cap) && !budgetAllows(state.spent, cap, MIN_CALL_YUAN),
       basis: CAP_BASIS,
       month: state.month || monthKey(now, tz),
     },

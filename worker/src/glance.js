@@ -9,8 +9,12 @@ export const GLANCE_MARK = "[[glance]]";
 // 唯一出现过的数字是做梦时说的「预算30」，当时按每月 30 元理解，币种他没有确认。
 // 同一个数字拿来当这件事单独的每月封顶，只为了真的能停住。不是他确认过的预算。
 export const DEFAULT_CAP_YUAN = 30;
+// 测试期内先不设花费上限。花费仍按同一套账本记。
+// 以后要恢复上限：把这里改回 DEFAULT_CAP_YUAN，或在 wrangler.toml 写 GLANCE_CAP_YUAN = "30"。
+// 写成 0 仍然表示不再花钱去看，不是不设限。
+export const DEFAULT_CAP = null;
 export const CAP_BASIS =
-  "他没有为「自己去看」定过金额。暂定每月 30，单位按以前把做梦的「预算30」读成元来记，币种他没有确认。估价故意偏高，用来提前停住，不是他确认过的预算。";
+  "他没有为「自己去看」定过金额。测试期内先不设上限，花费仍记账。以后恢复时暂定每月 30，单位按以前把做梦的「预算30」读成元来记，币种他没有确认。估价故意偏高，用来提前停住，不是他确认过的预算。";
 // 按每百万 token 8 元记，并且每次调用至少 0.02 元。这比常见的 DeepSeek 价格高很多，所以账本会早于真实扣费碰到上限。
 export const YUAN_PER_MILLION_TOKENS = 8;
 export const MIN_CALL_YUAN = 0.02;
@@ -23,9 +27,15 @@ function clip(value, max) {
 }
 
 export function capYuan(env) {
-  const n = Number(env && env.GLANCE_CAP_YUAN);
-  if (Number.isFinite(n) && n >= 0) return Math.round(n * 100) / 100;
-  return DEFAULT_CAP_YUAN;
+  if (env && env.GLANCE_CAP_YUAN !== undefined && env.GLANCE_CAP_YUAN !== null && String(env.GLANCE_CAP_YUAN).trim() !== "") {
+    const n = Number(env.GLANCE_CAP_YUAN);
+    if (Number.isFinite(n) && n >= 0) return Math.round(n * 100) / 100;
+  }
+  return DEFAULT_CAP;
+}
+
+export function hasCap(cap) {
+  return cap !== null && cap !== undefined && Number.isFinite(Number(cap));
 }
 
 export function chargeYuan(chars) {
@@ -35,6 +45,7 @@ export function chargeYuan(chars) {
 }
 
 export function budgetAllows(spent, cap, next) {
+  if (!hasCap(cap)) return true;
   const scale = 1000;
   return Math.round(Number(spent) * scale) + Math.round(Number(next) * scale) <= Math.round(Number(cap) * scale);
 }
