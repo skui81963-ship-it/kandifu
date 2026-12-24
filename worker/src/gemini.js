@@ -137,7 +137,7 @@ export function withFunctionResult(contents, { id, name, args, preamble, output 
 
 // search：要不要带 Google 搜索（免费档不提供联网搜索，见 openGemini 里的退路）。
 // safety："off"（默认，最松）或 "none"（退一步的老写法）。
-export function buildGeminiBody({ system, messages, image, toolResult, env, delegateTool, glanceTool, search = true, safety = "off" }) {
+export function buildGeminiBody({ system, messages, image, toolResult, env, delegateTool, glanceTool, search = true, safety = "off", forceDelegate = false }) {
   const body = {
     systemInstruction: { parts: [{ text: system }] },
     contents: toGeminiContents(messages, image, toolResult),
@@ -146,10 +146,16 @@ export function buildGeminiBody({ system, messages, image, toolResult, env, dele
   };
   if (search) body.tools.push({ googleSearch: {} });
   const declarations = [geminiFunctionDeclaration(delegateTool)];
-  if (glanceTool) declarations.push(geminiFunctionDeclaration(glanceTool));
+  if (glanceTool && !forceDelegate) declarations.push(geminiFunctionDeclaration(glanceTool));
   body.tools.push({ functionDeclarations: declarations });
   // 官方文档（tool-combination）：内置搜索和自定义函数放在同一次请求里，必须打开这个开关。
   if (search) body.toolConfig = { includeServerSideToolInvocations: true };
+  if (forceDelegate) {
+    body.toolConfig = {
+      ...(body.toolConfig || {}),
+      functionCallingConfig: { mode: "ANY", allowedFunctionNames: ["delegate_to_agent"] },
+    };
+  }
   // 和 Grok 的 reasoning low 对应：思考档位默认 low，让聊天更快。GEMINI_THINKING 设成 off 就不发这一项
   // （GEMINI_MODEL 换成不支持 thinkingLevel 的老模型时用）。
   const level = String((env && env.GEMINI_THINKING) || "low").toLowerCase();

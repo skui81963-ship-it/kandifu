@@ -31,6 +31,12 @@ import { IMAGE_MARK, MAX_IMAGE_BODY, TOO_BIG_IMAGE, buildMockImageReply, pickLat
 import { handleStudio, studioForPrompt } from "./studio.js";
 import { handleCard } from "./card.js";
 import { handleChatLog } from "./chatlog.js";
+import {
+  DELEGATE_RETRY_NOTE,
+  FORCE_DELEGATE_CHOICE,
+  computerDelegateRequest,
+  delegateCallReady,
+} from "./delegate.js";
 
 // 允许哪些网页来调用后端：由 wrangler.toml 里的 ALLOWED_ORIGINS 决定（逗号隔开）。
 // 没写这个变量时，只允许自己电脑上的 5500 端口。
@@ -52,9 +58,11 @@ export const DELEGATE_TOOL = {
   type: "function",
   name: "delegate_to_agent",
   description:
-    "把事情交给用户电脑上的小助手（Cherry Studio 里的 AI 助手，能解题、写代码、查报错、做 PPT、写和改文件、运行命令）。" +
+    "把事情交给用户电脑上的小助手（Cherry Studio 里的 AI 助手，能解题、写代码、查报错、做 PPT、写和改文件、运行命令、关闭或退出程序）。" +
     "kind=ask：用户问学习或工作上的具体问题（解题、作业、代码、报错、工作任务）时用，小助手只回答问题，不用用户确认，直接发出去。" +
-    "kind=make：用户明确请你在他电脑上做出或处理某样东西时用，例如做 PPT、写文档、改文件、整理文件夹、运行命令；用户会先看到确认框，确认后才会执行。" +
+    "kind=make：用户明确请你在他电脑上做出或处理某样东西时用，例如做 PPT、写文档、改文件、整理文件夹、运行命令、关闭或退出程序；关闭或退出程序也算在电脑上做事。" +
+    "确认卡片出现在聊天网页里，由他在网页上点确认，不是电脑上的系统弹窗。确认后才会执行。" +
+    "答应了就要真的调用这个工具，不要只口头说已经发出去了。" +
     "闲聊、情绪和日常的话都不要用。" +
     "结果里 status 为 queued_offline 表示用户在手机上确认了，但家里电脑没开，任务在排队，电脑开了会自动做；" +
     "late 为 true 表示是之前排队的任务现在才做完。",
@@ -77,7 +85,7 @@ export const DELEGATE_TOOL = {
       kind: {
         type: "string",
         enum: ["ask", "make"],
-        description: "ask：只回答学习或工作上的问题（不用确认）；make：在电脑上做出或改动东西（要用户确认）。不写时按 make。",
+        description: "ask：只回答学习或工作上的问题（不用确认）；make：在电脑上做出或改动东西，包括关闭或退出程序（要用户在聊天网页上确认）。不写时按 make。",
       },
     },
     required: ["task"],
@@ -239,6 +247,8 @@ export function mockDelegate(payload) {
   const last = [...messages].reverse().find((message) => message.role === "user");
   const text = String(last?.content || "").trim();
   if (MOCK_ASK.test(text)) return { call_id: "mock-" + Date.now(), task: text.slice(0, 400), subdir: "", kind: "ask" };
+  const computer = computerDelegateRequest(messages);
+  if (computer) return { call_id: "mock-" + Date.now(), task: computer.task, subdir: "", kind: "make" };
   if (!MOCK_DELEGATE.test(text)) return null;
   return { call_id: "mock-" + Date.now(), task: text.slice(0, 400), subdir: "", kind: "make" };
 }
@@ -547,6 +557,122 @@ function rememberCall(item, flow) {
   flow.call = { call_id: String(item.call_id), arguments: String(item.arguments || "") };
 }
 
+function grokDelegateReady(flow) {
+  return delegateCallReady(flow && flow.call, parseDelegateArgs);
+}
+
+async function readSseFrames(upstream, onFrame) {
+  const reader = upstream.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true }).replace(/\r/g, "");
+    const frames = buffer.split("\n\n");
+    buffer = frames.pop() || "";
+    for (const frame of frames) await onFrame(frame);
+  }
+  if (buffer.trim()) await onFrame(buffer);
+}
+
+async function readGrokCapture(upstream) {
+  const events = [];
+  const send = (event) => events.push(event);
+  let citations = [];
+  const flow = { sentText: false, text: "", call: null, glance: null };
+  await readSseFrames(upstream, (frame) => handleFrame(frame, send, (next) => {
+    citations = next;
+  }, flow));
+  return { events, flow, citations };
+}
+
+function replayEvents(events, send) {
+  for (const event of events) send(event);
+}
+
+function sendDelegateConfirm(flow, send) {
+  const args = parseDelegateArgs(flow.call.arguments);
+  if (!args.task) return false;
+  send({
+    type: "agent_confirm",
+    call_id: flow.call.call_id,
+    task: args.task,
+    subdir: args.subdir,
+    kind: args.kind,
+    pending: {
+      call_id: flow.call.call_id,
+      name: "delegate_to_agent",
+      arguments: JSON.stringify(args),
+      preamble: flow.text.trim().slice(0, 2000),
+    },
+  });
+  return true;
+}
+
+function sendFallbackConfirm(request, send) {
+  const call_id = "retry-" + Date.now();
+  const args = { task: request.task, subdir: "", kind: "make" };
+  send({
+    type: "agent_confirm",
+    call_id,
+    task: args.task,
+    subdir: args.subdir,
+    kind: args.kind,
+    pending: {
+      call_id,
+      name: "delegate_to_agent",
+      arguments: JSON.stringify(args),
+      preamble: "",
+    },
+  });
+}
+
+async function postXai(env, body) {
+  return fetch("https://api.x.ai/v1/responses", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${env.XAI_API_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+// 用户明确要求在电脑上做事时：先看这一轮有没有真的派活。
+// 没有就丢掉口头答应，带着必须调用派活工具的设置再请求一次。确认流程不变。
+async function guardedGrokTurn(upstream, send, model, cont, request) {
+  const first = await readGrokCapture(upstream);
+  if (grokDelegateReady(first.flow)) {
+    replayEvents(first.events, send);
+    sendDelegateConfirm(first.flow, send);
+    send({ type: "done", citations: first.citations, provider: "grok", model });
+    return;
+  }
+  let retry = null;
+  try {
+    retry = await postXai(cont.env, {
+      ...cont.bodyBase,
+      tools: [DELEGATE_TOOL],
+      tool_choice: FORCE_DELEGATE_CHOICE,
+      input: [...cont.input, { role: "system", content: DELEGATE_RETRY_NOTE }],
+    });
+  } catch {
+    retry = null;
+  }
+  if (retry && retry.ok) {
+    const second = await readGrokCapture(retry);
+    if (grokDelegateReady(second.flow)) {
+      replayEvents(second.events, send);
+      sendDelegateConfirm(second.flow, send);
+      send({ type: "done", citations: second.citations, provider: "grok", model });
+      return;
+    }
+  }
+  sendFallbackConfirm(request, send);
+  send({ type: "done", citations: [], provider: "grok", model });
+}
+
 async function relayUpstream(upstream, send, model, cont) {
   const reader = upstream.body.getReader();
   const decoder = new TextDecoder();
@@ -669,9 +795,13 @@ async function openLive(messages, context, env, origin, toolResult, image, mindC
     return json({ error: "暂时联系不上 xAI。", detail }, 502, origin);
   }
   const { input, ...bodyBase } = body;
+  const force = !toolResult && computerDelegateRequest(messages);
   return sseResponse(
     origin,
-    (send) => relayUpstream(upstream, send, body.model, { env, input, tools: body.tools, bodyBase, allowGlance: true }),
+    (send) =>
+      force
+        ? guardedGrokTurn(upstream, send, body.model, { env, input, tools: body.tools, bodyBase }, force)
+        : relayUpstream(upstream, send, body.model, { env, input, tools: body.tools, bodyBase, allowGlance: true }),
     mindCtx,
   );
 }
@@ -766,6 +896,75 @@ async function relayGemini(upstream, send, env, cont) {
   });
 }
 
+async function readGeminiCapture(upstream, env) {
+  const events = [];
+  const send = (event) => events.push(event);
+  const flow = newGeminiFlow(env);
+  await readSseFrames(upstream, (frame) => handleGeminiFrame(frame, send, flow));
+  return { events, flow };
+}
+
+async function guardedGeminiTurn(upstream, send, env, cont, request) {
+  const first = await readGeminiCapture(upstream, env);
+  if (grokDelegateReady(first.flow)) {
+    replayEvents(first.events, send);
+    sendDelegateConfirm(first.flow, send);
+    send({
+      type: "done",
+      citations: first.flow.citations,
+      citationLabels: first.flow.labels,
+      provider: "gemini",
+      model: first.flow.modelVersion || geminiModel(env),
+    });
+    return;
+  }
+  const retryBody = buildGeminiBody({
+    system: cont.system + "\n\n" + DELEGATE_RETRY_NOTE,
+    messages: cont.messages,
+    image: cont.image,
+    toolResult: cont.toolResult,
+    env,
+    delegateTool: DELEGATE_TOOL,
+    glanceTool: GLANCE_TOOL,
+    search: false,
+    safety: cont.safety,
+    forceDelegate: true,
+  });
+  let retry = null;
+  try {
+    retry = await fetch(geminiUrl(env), {
+      method: "POST",
+      headers: { "x-goog-api-key": env.GEMINI_API_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify(retryBody),
+    });
+  } catch {
+    retry = null;
+  }
+  if (retry && retry.ok) {
+    const second = await readGeminiCapture(retry, env);
+    if (grokDelegateReady(second.flow)) {
+      replayEvents(second.events, send);
+      sendDelegateConfirm(second.flow, send);
+      send({
+        type: "done",
+        citations: second.flow.citations,
+        citationLabels: second.flow.labels,
+        provider: "gemini",
+        model: second.flow.modelVersion || geminiModel(env),
+      });
+      return;
+    }
+  }
+  sendFallbackConfirm(request, send);
+  send({
+    type: "done",
+    citations: [],
+    citationLabels: [],
+    provider: "gemini",
+    model: geminiModel(env),
+  });
+}
+
 async function openGemini(request, messages, context, env, origin, toolResult, image, mindCtx) {
   if (!geminiReady(env)) {
     // 选了 Gemini 却没有钥匙：明说，不悄悄改成演示回复。
@@ -797,18 +996,33 @@ async function openGemini(request, messages, context, env, origin, toolResult, i
       return json({ error: "联系 Gemini 失败了。等一下再试。" }, 502, origin);
     }
     if (upstream.ok) {
+      const force = !toolResult && computerDelegateRequest(messages);
       return sseResponse(
         origin,
         (send) =>
-          relayGemini(upstream, send, env, {
-            allowGlance: true,
-            system,
-            messages,
-            image,
-            toolResult,
-            search: state.search,
-            safety: state.safety,
-          }),
+          force
+            ? guardedGeminiTurn(
+                upstream,
+                send,
+                env,
+                {
+                  system,
+                  messages,
+                  image,
+                  toolResult,
+                  safety: state.safety,
+                },
+                force,
+              )
+            : relayGemini(upstream, send, env, {
+                allowGlance: true,
+                system,
+                messages,
+                image,
+                toolResult,
+                search: state.search,
+                safety: state.safety,
+              }),
         mindCtx,
       );
     }
