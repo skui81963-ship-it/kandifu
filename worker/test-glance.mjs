@@ -14,6 +14,8 @@ import {
   chargeYuan,
   decisionMessages,
   DEFAULT_CAP_YUAN,
+  chargeVisionYuan,
+  feelingFrameMessages,
   feelingMessages,
   lingeringSad,
   moodTone,
@@ -26,7 +28,11 @@ import {
   situationText,
   urgePerHour,
   wakes,
+  watchPlan,
+  MAX_WATCH_FRAMES,
+  MAX_WATCH_MINUTES,
 } from "./src/glance.js";
+import { frameKey } from "./src/glanceframes.js";
 import { glanceView, runGlance, settleGlance } from "./src/glancestore.js";
 
 let failed = 0;
@@ -68,12 +74,34 @@ const KEY = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("ba
 const ORIGIN = "https://kandifu.pages.dev";
 const TZ = "Asia/Shanghai";
 
+function fakeR2() {
+  const store = new Map();
+  return {
+    store,
+    async put(key, body, options = {}) {
+      const bytes = new Uint8Array(await new Response(body).arrayBuffer());
+      store.set(key, { bytes, options });
+      return { key, size: bytes.length };
+    },
+    async get(key) {
+      const item = store.get(key);
+      if (!item) return null;
+      return { body: new Response(item.bytes).body, size: item.bytes.length };
+    },
+    async delete(keys) {
+      for (const key of Array.isArray(keys) ? keys : [keys]) store.delete(key);
+    },
+  };
+}
+
 function freshEnv(extra = {}) {
   const DB = fakeD1();
   DB.raw.exec(fs.readFileSync(new URL("migrations/0001_v2.sql", import.meta.url), "utf8"));
   DB.raw.exec(fs.readFileSync(new URL("migrations/0007_mind.sql", import.meta.url), "utf8"));
-  return { DB, PERSONA_KEY: KEY, ALLOWED_ORIGINS: ORIGIN, ...extra };
+  return { DB, FILES: fakeR2(), PERSONA_KEY: KEY, ALLOWED_ORIGINS: ORIGIN, ...extra };
 }
+
+const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xd9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
 
 function monthOf(now) {
   return localParts(now, TZ).date.slice(0, 7);
@@ -182,6 +210,22 @@ await check("阅读长度是随机量，不写死五条，类型可以空着", (
   assert.equal(sampleDose(hormones, "comic", () => 0.5).unit, "pages");
   assert.equal(sampleDose(hormones, "prose", () => 0.5).unit, "characters");
   assert.equal(sampleDose(hormones, "", () => 0.5).kind, "");
+});
+
+await check("看视频的长度仍跟激素剂量走，但播放和截屏有上限", () => {
+  const long = watchPlan({ kind: "video", unit: "minutes", value: 40 });
+  const short = watchPlan({ kind: "video", unit: "minutes", value: 0.4 });
+  const mid = watchPlan({ kind: "video", unit: "minutes", value: 3 });
+  assert.equal(long.minutes, MAX_WATCH_MINUTES);
+  assert.equal(long.frames, MAX_WATCH_FRAMES);
+  assert.ok(short.frames >= 2);
+  assert.ok(mid.frames > short.frames);
+  assert.ok(mid.frames <= MAX_WATCH_FRAMES);
+  assert.ok(long.watchMs <= MAX_WATCH_MINUTES * 60 * 1000);
+  assert.ok(chargeVisionYuan(1000, 8) > chargeVisionYuan(1000, 2));
+  const felt = JSON.stringify(feelingFrameMessages({ card: null, hormones: { dopamine: 5 }, excerpt: "灯", dose: { unit: "minutes", value: 3 }, watch: mid, images: ["data:image/jpeg;base64,YQ=="] }));
+  assert.match(felt, /没有声音/);
+  assert.doesNotMatch(felt, /五条|纯爱|起点|晋江|bilibili|pixiv|jjwxc/i);
 });
 
 await check("花费上限默认 30，并写明不是他定的；到顶就停", () => {
@@ -329,6 +373,9 @@ await check("她决定去看时才排队，长度在任务里，网址不写死"
   const payload = JSON.parse(job.task.slice("[[glance]]".length));
   assert.equal(payload.dose.unit, "minutes");
   assert.ok(payload.dose.value > 0);
+  assert.ok(payload.watch.frames >= 2);
+  assert.ok(payload.watch.frames <= MAX_WATCH_FRAMES);
+  assert.ok(payload.watch.minutes <= MAX_WATCH_MINUTES);
 });
 
 await check("花费到顶就不再调用", async () => {
@@ -415,6 +462,71 @@ await check("打开了并读到字，才按基础人格推动激素，记忆和�
   assert.equal(view.shareProvisional, true);
   assert.doesNotMatch(view.lines.join("\n"), /暂定|定过金额|分享去哪|开发/);
   assert.equal(JSON.stringify(view).includes("sk-"), false);
+});
+
+await check("电脑截回画面后，用已有看图模型和钥匙感受，看完删掉画面", async () => {
+  const now = Date.now();
+  const env = freshEnv({ DEEPSEEK_API_KEY: "sk-glance-test" });
+  const card = { name: "测试", personality: "温和，固定的性格", speakingStyle: "短句" };
+  await putPersona(env, { card, memories: [], notes: [], recent: [] }, now);
+  const mind = freshMind(now, TZ);
+  mind.hormones.dopamine = 5;
+  mind.hormonesAt = now;
+  await saveMind(env, mind, now);
+  await seed(env, now, { phase: "opening", jobId: "job-frames", urge: 0.05 });
+  await env.FILES.put(frameKey("job-frames", 0), JPEG, { httpMetadata: { contentType: "image/jpeg" } });
+  await env.FILES.put(frameKey("job-frames", 1), JPEG, { httpMetadata: { contentType: "image/jpeg" } });
+  let sent = "";
+  const task = packGlanceTask({
+    v: 2,
+    query: "夜里的灯",
+    kind: "video",
+    dose: { kind: "video", unit: "minutes", value: 3 },
+    watch: watchPlan({ unit: "minutes", value: 3 }),
+    at: now,
+  });
+  const settled = await settleGlance(
+    env,
+    { id: "job-frames", task },
+    { glance: { opened: true, excerpt: "窗边", frames: 2, watched: true, dose: { unit: "minutes", value: 3 } } },
+    now,
+    {
+      fetchImpl: async (_url, init) => {
+        sent = init.body;
+        return modelResponse({ feeling: "画面里灯还在", share: "我看到灯还亮着。", hormones: { dopamine: 0.3 } });
+      },
+    },
+  );
+  assert.equal(settled.felt, true);
+  assert.equal(settled.sawFrames, true);
+  const body = JSON.parse(sent);
+  assert.equal(body.model, "deepseek-flash");
+  assert.equal(body.messages[1].content.filter((part) => part.type === "image_url").length, 2);
+  assert.match(JSON.stringify(body.messages), /温和，固定的性格/);
+  assert.equal(env.FILES.store.has(frameKey("job-frames", 0)), false);
+  const after = await loadMind(env, now);
+  assert.equal(after.hormones.dopamine, 5.3);
+});
+
+await check("只有画面没有字，也算她看到了；没有画面也没有字才不算", async () => {
+  const now = Date.now();
+  const env = freshEnv({ DEEPSEEK_API_KEY: "sk-glance-test" });
+  const mind = freshMind(now, TZ);
+  mind.hormones.dopamine = 5;
+  mind.hormonesAt = now;
+  await saveMind(env, mind, now);
+  await seed(env, now, { phase: "opening", jobId: "job-only-frames", urge: 0.05 });
+  await env.FILES.put(frameKey("job-only-frames", 0), JPEG);
+  const task = packGlanceTask({ v: 2, query: "灯", kind: "video", dose: { unit: "minutes", value: 2 }, at: now });
+  const settled = await settleGlance(
+    env,
+    { id: "job-only-frames", task },
+    { glance: { opened: true, excerpt: "", frames: 1 } },
+    now,
+    { fetchImpl: async () => modelResponse({ feeling: "看到了", share: "我看到了。", hormones: { dopamine: 0.2 } }) },
+  );
+  assert.equal(settled.felt, true);
+  assert.equal((await loadMind(env, now)).hormones.dopamine, 5.2);
 });
 
 await check("浏览器没打开，或没有读到字，激素不动", async () => {

@@ -163,6 +163,46 @@ export function doseLine(dose) {
   return `这一次停留的长度是按激素抽出来的：${dose.value}${unit}。不是固定条数。`;
 }
 
+// 看视频：停留多久仍跟激素抽到的长度走，但电脑上真正播放和截屏有上限，避免模型调用跟着分钟数涨上去。
+export const MAX_WATCH_MINUTES = 8;
+export const MAX_WATCH_FRAMES = 8;
+export const MIN_WATCH_FRAMES = 2;
+export const MAX_FRAME_BYTES = 700 * 1024;
+export const FRAME_TOKEN_CHARS = 8000;
+
+function doseMinutes(dose) {
+  if (!dose || !Number.isFinite(Number(dose.value))) return 3;
+  if (dose.unit === "pages") return Number(dose.value) / 1.6;
+  if (dose.unit === "characters") return Number(dose.value) / 420;
+  return Number(dose.value);
+}
+
+export function watchPlan(dose) {
+  const minutes = Math.min(MAX_WATCH_MINUTES, Math.max(0.4, doseMinutes(dose)));
+  const frames = Math.min(MAX_WATCH_FRAMES, Math.max(MIN_WATCH_FRAMES, Math.round(minutes * 1.25)));
+  const watchMs = Math.round(minutes * 60 * 1000);
+  const intervalMs = Math.max(2000, Math.round(watchMs / frames));
+  return {
+    minutes: Math.round(minutes * 10) / 10,
+    frames,
+    watchMs,
+    intervalMs,
+    maxFrames: MAX_WATCH_FRAMES,
+    maxMinutes: MAX_WATCH_MINUTES,
+  };
+}
+
+export function watchLine(plan) {
+  if (!plan || !Number.isFinite(Number(plan.minutes))) return "这一次还没有抽出看视频的长度。";
+  return `这一次看视频的长度是按激素抽出来的：大约 ${plan.minutes} 分钟，最多截 ${plan.frames} 张画面。截图里没有声音。`;
+}
+
+// 看图按张数估价，不按截图的 base64 长度记账，免得一张图就把月上限吃掉。估价仍故意偏高。
+export function chargeVisionYuan(textChars, imageCount) {
+  const images = Math.max(0, Math.min(MAX_WATCH_FRAMES, Math.round(Number(imageCount) || 0)));
+  return chargeYuan((Number(textChars) || 0) + images * FRAME_TOKEN_CHARS);
+}
+
 export function isGlanceTask(task) {
   return String(task || "").startsWith(GLANCE_MARK);
 }
@@ -251,6 +291,44 @@ export function feelingMessages({ card, hormones, excerpt, dose }) {
   return [
     { role: "system", content: FEELING_SYSTEM },
     { role: "user", content: lines.join("\n") },
+  ];
+}
+
+const FEELING_FRAMES_SYSTEM = [
+  "她刚刚在他的电脑上看到了一些画面。这些是播放视频时隔一段时间截下来的图，图里没有声音。",
+  "请按基础人格去感受这些画面，页面上读回来的文字只作补充。",
+  "看到的内容不改基础人格。基础人格只能读，不能改，不能输出新的性格、名字或说话方式。",
+  "先让内容经过基础人格，决定她怎么感受，再给出已有激素的增减。",
+  "激素只有 dopamine、oxytocin、cortisol、serotonin、melatonin、desire。每个增减在 -1.5 到 1.5 之间。没动的可以不写。",
+  "再写一句她想跟他说的话。语气跟着变动之后的心情走，不要向他报数字，不要解释这套状态。",
+  '只输出一个 JSON 对象：{"feeling":"她自己的感受","share":"对他说的一句","hormones":{"dopamine":0.2}}。',
+  "不要指定网站，不要把这次看到的东西写成新的性格。",
+].join("\n");
+
+export function feelingFrameMessages({ card, hormones, excerpt, dose, watch, images }) {
+  const frames = Array.isArray(images) ? images.slice(0, MAX_WATCH_FRAMES) : [];
+  const lines = [
+    personalityBlock(card),
+    "",
+    "【看到之前的心情】",
+    ...HORMONE_KEYS.map((key) => `${HORMONE_LABEL[key]} ${clampHormone(hormones && hormones[key]).toFixed(1)}`),
+    "",
+    doseLine(dose),
+    watchLine(watch),
+    "",
+    "【这台电脑截下来的画面】按时间顺序。图里没有声音。",
+    "【这台电脑读回来的文字】下面不是全部。",
+    clip(excerpt, 3500) || "（没有读到文字）",
+  ];
+  const content = [{ type: "text", text: lines.join("\n") }];
+  for (const url of frames) {
+    if (typeof url === "string" && url.startsWith("data:image/")) {
+      content.push({ type: "image_url", image_url: { url } });
+    }
+  }
+  return [
+    { role: "system", content: FEELING_FRAMES_SYSTEM },
+    { role: "user", content },
   ];
 }
 

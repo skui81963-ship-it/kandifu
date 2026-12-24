@@ -15,7 +15,9 @@ import {
   capYuan,
   chargeYuan,
   decisionMessages,
+  chargeVisionYuan,
   doseLine,
+  feelingFrameMessages,
   feelingMessages,
   idleHoursSince,
   isGlanceTask,
@@ -30,7 +32,9 @@ import {
   situationText,
   stepUrge,
   wakes,
+  watchPlan,
 } from "./glance.js";
+import { deleteGlanceFrames, loadGlanceFrames } from "./glanceframes.js";
 
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS glance (
@@ -197,10 +201,10 @@ async function readCard(env) {
   }
 }
 
-async function callModel(env, messages, fetchImpl) {
+async function callModel(env, messages, fetchImpl, extra = {}) {
   const fetchFn = fetchImpl || fetch;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20000);
+  const timer = setTimeout(() => controller.abort(), extra.timeoutMs || 20000);
   try {
     const res = await fetchFn("https://api.deepseek.com/chat/completions", {
       method: "POST",
@@ -209,9 +213,9 @@ async function callModel(env, messages, fetchImpl) {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: env.DEEPSEEK_MODEL || "deepseek-v4-pro",
+        model: extra.model || env.DEEPSEEK_MODEL || "deepseek-v4-pro",
         temperature: 0.7,
-        max_tokens: 500,
+        max_tokens: extra.maxTokens || 500,
         messages,
         response_format: { type: "json_object" },
       }),
@@ -276,9 +280,13 @@ export async function settleGlance(env, row, result, now, { fetchImpl } = {}) {
   const excerpt = opened ? String(glance.excerpt || "").trim() : "";
   const payload = parseGlanceTask(row.task) || {};
   const dose = glance.dose || payload.dose || null;
+  const watch = glance.watch || payload.watch || watchPlan(dose);
+  const frameCount = opened ? Math.max(0, Math.min(watch.maxFrames || 8, Math.round(Number(glance.frames) || 0))) : 0;
+  const images = frameCount ? await loadGlanceFrames(env, row.id, frameCount) : [];
+  const sawFrames = images.length > 0;
   const tries = Number(state.last && state.last.feelTries) || 0;
   try {
-    if (!excerpt) {
+    if (!excerpt && !sawFrames) {
       state.phase = "idle";
       state.jobId = "";
       state.settledJob = row.id;
@@ -290,14 +298,20 @@ export async function settleGlance(env, row, result, now, { fetchImpl } = {}) {
         note: opened ? "浏览器打开了，这一页的字没有读回来。" : "浏览器没有打开，所以不算她看到了。",
       });
       await saveState(env, state, now);
+      await deleteGlanceFrames(env, row.id);
       await share(env, opened ? "我打开看了，这一页的字没有读回来。" : "我想去看，这一次浏览器没有打开。", now);
       return { settled: true, felt: false, opened };
     }
     const { tz, hormones } = await hormonesNow(env, now);
     const card = await readCard(env);
     const cap = capYuan(env);
-    const messages = feelingMessages({ card, hormones, excerpt, dose });
-    const planned = chargeYuan(JSON.stringify(messages).length + 800);
+    const messages = sawFrames
+      ? feelingFrameMessages({ card, hormones, excerpt, dose, watch, images })
+      : feelingMessages({ card, hormones, excerpt, dose });
+    const textChars = sawFrames
+      ? String(messages[1] && messages[1].content && messages[1].content[0] && messages[1].content[0].text).length + 800
+      : JSON.stringify(messages).length + 800;
+    const planned = sawFrames ? chargeVisionYuan(textChars, images.length) : chargeYuan(textChars);
     if (!env.DEEPSEEK_API_KEY || !budgetAllows(state.spent, cap, planned)) {
       state.phase = "idle";
       state.jobId = "";
@@ -307,14 +321,25 @@ export async function settleGlance(env, row, result, now, { fetchImpl } = {}) {
         opened: true,
         query: payload.query || "",
         dose,
-        note: "字读回来了，但花费到了上限，这一次没有再往下感受。",
+        note: sawFrames ? "画面送回来了，但花费到了上限，这一次没有再往下感受。" : "字读回来了，但花费到了上限，这一次没有再往下感受。",
       });
       await saveState(env, state, now);
+      await deleteGlanceFrames(env, row.id);
       await share(env, "我看了一点，这一回没有再往下感受。", now);
       return { settled: true, felt: false, opened: true };
     }
-    const raw = await callModel(env, messages, fetchImpl);
-    state.spent = Math.round((state.spent + chargeYuan(JSON.stringify(messages).length + raw.length)) * 1000) / 1000;
+    const raw = await callModel(
+      env,
+      messages,
+      fetchImpl,
+      sawFrames
+        ? { model: env.DEEPSEEK_VISION_MODEL || "deepseek-flash", maxTokens: 2048, timeoutMs: 60000 }
+        : {},
+    );
+    const spentNow = sawFrames
+      ? chargeVisionYuan(textChars + raw.length, images.length)
+      : chargeYuan(JSON.stringify(messages).length + raw.length);
+    state.spent = Math.round((state.spent + spentNow) * 1000) / 1000;
     state.calls += 1;
     const felt = parseFeeling(raw, card);
     const mind = await loadMind(env, now);
@@ -331,15 +356,16 @@ export async function settleGlance(env, row, result, now, { fetchImpl } = {}) {
       query: payload.query || "",
       dose,
       feeling: felt.feeling,
-      note: "她看完了。",
+      note: sawFrames ? "她看过视频画面了。" : "她看完了。",
     });
     await saveState(env, state, now);
+    await deleteGlanceFrames(env, row.id);
     try {
       await share(env, felt.share || "我看了一会儿。", now);
     } catch (err) {
       console.log("glance share", err && err.message);
     }
-    return { settled: true, felt: true, opened: true };
+    return { settled: true, felt: true, opened: true, sawFrames };
   } catch (err) {
     console.log("glance", err && err.message);
     if (tries >= 1) {
@@ -352,8 +378,9 @@ export async function settleGlance(env, row, result, now, { fetchImpl } = {}) {
         query: payload.query || "",
         dose,
         feelTries: tries + 1,
-        note: "字可能读回来了，但没有感受完。激素没动，也不会每分钟再花一次。",
+        note: "内容可能读回来了，但没有感受完。激素没动，也不会每分钟再花一次。",
       });
+      await deleteGlanceFrames(env, row.id);
     } else {
       state.phase = "opening";
       state.last = note(now, { ...(state.last || {}), feelTries: tries + 1, look: true, query: payload.query || "" });
@@ -511,7 +538,8 @@ export async function runGlance(env, now = Date.now(), deps = {}) {
     return { ...report, woke: true, look: true, queued: false, urge: state.urge };
   }
   const id = crypto.randomUUID();
-  const task = packGlanceTask({ v: 1, query: choice.query, kind: choice.kind || "", dose, at: now });
+  const watch = watchPlan(dose);
+  const task = packGlanceTask({ v: 2, query: choice.query, kind: choice.kind || "", dose, watch, at: now });
   state.phase = "opening";
   state.jobId = id;
   state.last = note(now, {

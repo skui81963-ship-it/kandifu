@@ -12,6 +12,7 @@ import { handleAgentJobs, cleanupAgentJobs, cleanSubdir } from "./agentjobs.js";
 import { handleAgentFiles, cleanupAgentFiles } from "./agentfiles.js";
 import { commitChatTurn, handleMind, prepareMindContext, runNightlyDream } from "./mindstore.js";
 import { handleGlance, runGlance } from "./glancestore.js";
+import { cleanupGlanceFrames, handleGlanceFrames } from "./glanceframes.js";
 import { createSpeechGate } from "./mind.js";
 import {
   buildGeminiBody,
@@ -967,6 +968,8 @@ export default {
     if (v2) return v2;
     // 手机远程的文件回传：电脑上传（/bridge/jobs/<id>/files）、手机换链接（/api/agent/files/<id>/link）、下载（/files/<id>）。
     // 要排在下面的信箱前面，因为信箱会把 /bridge/ 下不认识的地址都答成 404。
+    const glanceFrames = await handleGlanceFrames(request, env, url, origin, json);
+    if (glanceFrames) return glanceFrames;
     const agentFiles = await handleAgentFiles(request, env, url, origin, json, { corsHeaders });
     if (agentFiles) return agentFiles;
     // 手机远程派活的信箱：/api/agent/*（网页，上面已过访问口令）和 /bridge/*（家里电脑，只认 BRIDGE_TOKEN）。
@@ -984,6 +987,7 @@ export default {
     ctx.waitUntil(cleanupAgentJobs(env, now).catch((err) => console.log("agent cleanup", err && err.message)));
     // 超过 7 天的回传文件：先删 R2 里的，再删记录。
     ctx.waitUntil(cleanupAgentFiles(env, now).catch((err) => console.log("agent files cleanup", err && err.message)));
+    ctx.waitUntil(cleanupGlanceFrames(env, now).catch((err) => console.log("glance frames cleanup", err && err.message)));
     // 每晚当地时间 3 点那一小时整理一次。没有 DeepSeek 钥匙就跳过，不影响提醒。
     ctx.waitUntil(runNightlyDream(env, now).catch((err) => console.log("dream", err && err.message)));
     // 她自己攒想动的劲。不是钟点任务。电脑没开着或花费到顶时不会去看，也不改做梦。

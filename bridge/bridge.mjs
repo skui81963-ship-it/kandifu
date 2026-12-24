@@ -798,7 +798,7 @@ export function createRemotePoller(config, server, { fetchImpl = fetch, log = co
       if (!item) return { job: null };
       if (isGlanceTask(item.task)) {
         log("她要在这台电脑上打开浏览器看一看。");
-        const outcome = await performGlance(item.task, { platform, spawnImpl, fetchImpl });
+        const outcome = await performGlance(item.task, { platform, spawnImpl, fetchImpl, jobId: item.id, remote });
         const posted = await call(`/bridge/jobs/${encodeURIComponent(item.id)}/result`, {
           status: outcome.status === "done" ? "done" : "failed",
           result: outcome,

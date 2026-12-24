@@ -1,9 +1,9 @@
 // 在他的电脑上打开浏览器，并在这台电脑上把页面文字读回来。
 // 云端不抓这些页面。小说站不在这里指定。钥匙也不在这里。
 
-import { doseChars, isGlanceTask, parseGlanceTask } from "../worker/src/glance.js";
+import { doseChars, isGlanceTask, parseGlanceTask, watchPlan } from "../worker/src/glance.js";
 
-export { isGlanceTask, parseGlanceTask };
+export { isGlanceTask, parseGlanceTask, watchPlan };
 
 const SEARCH = "https://duckduckgo.com/html/?q=";
 
@@ -116,8 +116,20 @@ function outcome(status, glance, error = "") {
   };
 }
 
-// 先在这台电脑上找出一个 https 页面，再用 Windows 的默认浏览器打开它，然后只把读到的文字送回去。
-export async function performGlance(taskText, { platform = process.platform, spawnImpl, fetchImpl = fetch } = {}) {
+async function loadWatch() {
+  try {
+    return await import("./glance-watch.mjs");
+  } catch {
+    return null;
+  }
+}
+
+// 先在这台电脑上找出一个 https 页面。普通页面仍用默认浏览器打开并读字。
+// 遇到视频时，改由程序操控的浏览器播放并截屏；旧桥没有这一步时仍只读字，不会把这件事交给写代码的助手。
+export async function performGlance(
+  taskText,
+  { platform = process.platform, spawnImpl, fetchImpl = fetch, jobId = "", remote = null, watchImpl, uploadImpl } = {},
+) {
   const payload = parseGlanceTask(taskText);
   if (!payload) {
     return outcome("failed", { opened: false, excerpt: "", query: "", url: "", found: false }, "不是她要去看的那一件。");
@@ -153,6 +165,87 @@ export async function performGlance(taskText, { platform = process.platform, spa
   } catch {
     found = false;
   }
+  let pageHtml = "";
+  if (found) {
+    try {
+      pageHtml = await readText(fetchImpl, target);
+    } catch {
+      pageHtml = "";
+    }
+  }
+  const watch = payload.watch && payload.watch.frames ? payload.watch : watchPlan(payload.dose);
+  const watchMod = watchImpl
+    ? {
+        looksLikeVideo: () => true,
+        watchVideo: watchImpl,
+        uploadFrames: async () => ({ uploaded: 0, error: "no-upload" }),
+      }
+    : await loadWatch();
+  const wantsWatch =
+    Boolean(watchMod) &&
+    found &&
+    (typeof watchImpl === "function" || watchMod.looksLikeVideo({ url: target, html: pageHtml, kind: payload.kind || "" }));
+
+  if (wantsWatch) {
+    let watched;
+    try {
+      watched = await watchMod.watchVideo(target, watch, {
+        platform,
+        headless: platform !== "win32",
+        requireVideo: payload.kind !== "video",
+      });
+    } catch (err) {
+      watched = { ok: false, reason: String((err && err.message) || err).slice(0, 180), frames: [] };
+    }
+    if (watched && watched.ok && watched.frames && watched.frames.length) {
+      let uploaded = 0;
+      let uploadError = "";
+      const frames = watched.frames.slice(0, watch.frames || watched.frames.length);
+      if (jobId && remote && remote.workerUrl && remote.token) {
+        try {
+          const put = await (uploadImpl || watchMod.uploadFrames)({
+            workerUrl: remote.workerUrl,
+            token: remote.token,
+            jobId,
+            frames,
+            fetchImpl,
+          });
+          uploaded = Number(put && put.uploaded) || 0;
+          uploadError = (put && put.error) || "";
+        } catch (err) {
+          uploadError = String((err && err.message) || err).slice(0, 120);
+        }
+      } else {
+        uploadError = "no-job";
+      }
+      const excerpt = htmlToText(pageHtml).slice(0, doseChars(payload.dose));
+      const limitation =
+        uploaded > 0
+          ? "程序操控的浏览器已在这台 Windows 电脑上打开并播放。送回去的是隔一段时间截下的画面，截图里没有声音。"
+          : "这台电脑已经截到画面，但画面没有送上去，所以不把截图当成她看到的。";
+      return outcome(
+        uploaded > 0 || excerpt ? "done" : "failed",
+        {
+          opened: true,
+          openError: "",
+          excerpt,
+          query,
+          url: target,
+          found,
+          dose: payload.dose || null,
+          watch,
+          frames: uploaded,
+          watched: uploaded > 0,
+          played: watched.played === true,
+          uploadError,
+          readOn: "computer",
+          limitation,
+        },
+        uploaded > 0 || excerpt ? "" : uploadError || "画面没有送回去。",
+      );
+    }
+  }
+
   const plan = browserLaunchPlan(target, platform);
   let opened = false;
   let openError = "";
@@ -169,11 +262,7 @@ export async function performGlance(taskText, { platform = process.platform, spa
   }
   let excerpt = "";
   if (opened && found) {
-    try {
-      excerpt = htmlToText(await readText(fetchImpl, target)).slice(0, doseChars(payload.dose));
-    } catch {
-      excerpt = "";
-    }
+    excerpt = htmlToText(pageHtml).slice(0, doseChars(payload.dose));
   }
   const limitation = opened
     ? "浏览器已在这台 Windows 电脑上打开。读回来的是这台电脑直接请求页面得到的文字，不是把视频播完，也不是把漫画逐页看完。"
@@ -188,6 +277,9 @@ export async function performGlance(taskText, { platform = process.platform, spa
       url: opened ? target : "",
       found,
       dose: payload.dose || null,
+      watch,
+      frames: 0,
+      watched: false,
       readOn: "computer",
       limitation,
     },
