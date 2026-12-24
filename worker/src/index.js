@@ -11,6 +11,7 @@ import { runTick } from "./proactive.js";
 import { handleAgentJobs, cleanupAgentJobs, cleanSubdir } from "./agentjobs.js";
 import { handleAgentFiles, cleanupAgentFiles } from "./agentfiles.js";
 import { commitChatTurn, handleMind, prepareMindContext, runNightlyDream } from "./mindstore.js";
+import { rememberHisStatus } from "./hisstatus.js";
 import { handleGlance, runGlance } from "./glancestore.js";
 import { cleanupGlanceFrames, handleGlanceFrames } from "./glanceframes.js";
 import { createSpeechGate } from "./mind.js";
@@ -1078,6 +1079,14 @@ async function handleChat(request, env, origin, ctx) {
   // 运动数字不放进每轮提示，也不采用网页传来的摘要。她想关心时调用 glance_fitness，由后端现查。
   context.fitnessBlock = "";
   context.fitnessGlance = true;
+  // 只看他这一句近况。记下之后，即使那句话已经滑出最近 16 条，开口前仍交给她。
+  try {
+    const lastUser = [...messages].reverse().find((message) => message.role === "user");
+    const hisStatusBlock = await rememberHisStatus(env, lastUser && lastUser.content, Date.now());
+    if (hisStatusBlock) context.hisStatusBlock = hisStatusBlock;
+  } catch (err) {
+    console.log("hisStatus", err && err.message);
+  }
   let mindCtx = null;
   try {
     const prepared = await prepareMindContext(env, Date.now());

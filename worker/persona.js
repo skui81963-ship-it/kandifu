@@ -155,6 +155,8 @@ export function buildSystemPrompt(context) {
   }
   // 旧的本地记忆列表不再喂给她。记忆球由后端放在 mindBlock 里，没有就从空的开始。
   if (typeof ctx.mindBlock === "string" && ctx.mindBlock) lines.push("", ctx.mindBlock);
+  // 他亲口说过的近况。没有记下时整块不加，也不写空位。
+  if (typeof ctx.hisStatusBlock === "string" && ctx.hisStatusBlock) lines.push("", ctx.hisStatusBlock);
   // 聊天才带这一句。数字不在这里，她想看时自己调用 glance_fitness。主动消息不设这个标记。
   if (ctx.fitnessGlance === true) {
     lines.push("", "【运动记录】想关心他的身体、睡眠或运动时，可以调用 glance_fitness 看最近 7 天一眼。不要每轮都调用，也不要把看到的数字念成报告。");

@@ -3,6 +3,7 @@
 
 import { buildSystemPrompt } from "../persona.js";
 import { prepareMindContext, noteRecall } from "./mindstore.js";
+import { currentHisStatusBlock } from "./hisstatus.js";
 import { stripActions } from "./mind.js";
 import { decide, describeLocal, nextRepeat, HOUR, inQuiet, localParts, normalizePrefs } from "./schedule.js";
 import { focusActive, focusDecision, setFocus } from "./focus.js";
@@ -76,11 +77,18 @@ export async function writeMessage(env, kind, persona, prefs, now, info = {}) {
   } catch (err) {
     console.log("mind", err && err.message);
   }
+  let hisStatusBlock = "";
+  try {
+    hisStatusBlock = await currentHisStatusBlock(env, now);
+  } catch (err) {
+    console.log("hisStatus", err && err.message);
+  }
   const system = buildSystemPrompt({
     card: persona && persona.card,
     notes: persona && persona.notes,
     now: local + `（${prefs.tz}）`,
     mindBlock,
+    hisStatusBlock,
   });
   const recent = ((persona && persona.recent) || []).map((m) => ({ role: m.role, content: m.content }));
   const body = {
