@@ -83,6 +83,7 @@ await check("用法说明里没有我们起的表情名字", () => {
   assert.match(STUDIO_RULES, /每一轮/);
   assert.match(STUDIO_RULES, /回到平时那张/);
   assert.match(STUDIO_RULES, /不会留到这一轮/);
+  assert.match(STUDIO_RULES, /和现在画面不同的编号/);
 });
 
 await check("提示词只带她自己的备注，没有动作库时不提动作库", () => {
