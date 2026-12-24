@@ -10,9 +10,9 @@ const MANIFEST_KEY = "studio/manifest.json";
 // 给模型看的用法说明。这里没有任何一张图的含义，含义只来自她自己写下的备注。
 export const STUDIO_RULES = `【动作库】
 他看见的只有你说出口的话。不要在话里写动作或旁白。
-要换画面上的人物动作，在回复最后另起一行写 [[pose:编号]]。这一行他看不见。
+每一轮都按这一轮要让他看见的画面选编号。这一轮不是平时那张时，在回复最后另起一行写 [[pose:编号]]。这一行他看不见。上一轮写过的编号不会留到这一轮。
 编号只能用下面列出的。冒号后面如果有话，那是你自己看过那张图以后记下的，不是别人起的名字。写着「还没看过」的，不要当成某种表情，也不要猜它是什么。
-没有合适的编号就不要写 pose，画面会留在平时那张。
+这一轮该用平时那张，或者没有合适的编号，就不要写 pose，画面会回到平时那张。
 想要一个库里没有的动作，用你自己的话问他要一张，不要编一个编号。
 还有你没看过的图时，可以另起一行写 [[look]]，看完再决定。[[look]] 他看不见。`;
 
@@ -47,13 +47,18 @@ export function sanitizeStudio(input) {
   if (!ID_RE.test(fallbackId) || !seen.has(fallbackId)) fallbackId = poses[0].id;
   let inboxId = String(input.inboxId || "");
   if (!ID_RE.test(inboxId) || !inboxId.startsWith("in_") || seen.has(inboxId)) inboxId = "";
-  return { poses, fallbackId, inboxId };
+  let currentId = String(input.currentId || "");
+  if (!ID_RE.test(currentId) || !seen.has(currentId)) currentId = "";
+  return { poses, fallbackId, inboxId, currentId };
 }
 
 export function studioLines(studio) {
   const clean = sanitizeStudio(studio);
   if (!clean) return "";
   const lines = [STUDIO_RULES, ""];
+  lines.push("平时那张的编号是 " + clean.fallbackId + "。");
+  if (clean.currentId) lines.push("现在画面上的编号是 " + clean.currentId + "。");
+  lines.push("");
   for (const pose of clean.poses) {
     lines.push("- " + pose.id + "：" + (pose.note || "还没看过"));
   }
@@ -189,6 +194,7 @@ export async function studioForPrompt(env, clientStudio) {
     fallbackId: manifest.fallbackId,
     poses: manifest.poses.map((pose) => ({ id: pose.id, note: pose.note })),
     inboxId: client && client.inboxId,
+    currentId: client && client.currentId,
   });
 }
 
