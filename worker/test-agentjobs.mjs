@@ -198,6 +198,33 @@ await check("清理：没人取的过期、取走没回音的失败、做完 7 �
   assert.equal(status("new-done-0001"), "done");
 });
 
+await check("旧桥不带支持标记时，拿不到 [[glance]]，普通任务仍能取", async () => {
+  const env = freshEnv();
+  await bridge(env, "/bridge/jobs/claim");
+  const glanceId = "glance-job-01";
+  const now = Date.now();
+  await env.DB.prepare(
+    "INSERT INTO agent_jobs (id, task, subdir, status, created_at, updated_at) VALUES (?1, ?2, '', 'pending', ?3, ?3)",
+  )
+    .bind(glanceId, '[[glance]]{"query":"灯"}', now - 1000)
+    .run();
+  const created = await web(env, "/api/agent/jobs", { method: "POST", body: { task: "做一个三页的光合作用 PPT" } });
+  assert.equal(created.status, 201);
+  const oldClaim = await bridge(env, "/bridge/jobs/claim");
+  assert.equal(oldClaim.body.job.task, "做一个三页的光合作用 PPT");
+  const leftover = await env.DB.prepare("SELECT status FROM agent_jobs WHERE id = ?1").bind(glanceId).first();
+  assert.equal(leftover.status, "pending");
+  const headers = { "Content-Type": "application/json", Authorization: "Bearer " + BRIDGE, "X-Kandifu-Glance": "1" };
+  const newClaim = await worker.fetch(
+    new Request("https://worker.test/bridge/jobs/claim", { method: "POST", headers, body: "{}" }),
+    env,
+    ctx,
+  );
+  const body = await newClaim.json();
+  assert.equal(body.job.id, glanceId);
+  assert.match(body.job.task, /^\[\[glance\]\]/);
+});
+
 await check("定时任务 scheduled() 也会顺手清理信箱", async () => {
   const env = freshEnv();
   // 定时任务还会跑提醒那一套，先按真实迁移建好那些表，再把信箱迁移也跑一遍（重复执行不报错）。

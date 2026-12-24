@@ -698,12 +698,6 @@ function messageNode(message) {
     bubble.appendChild(undo);
   }
   col.appendChild(bubble);
-  if (message.kind === "glance") {
-    const mark = document.createElement("div");
-    mark.className = "time glance-note";
-    mark.textContent = "看完想说的 · 暂定先出现在这个聊天里";
-    col.appendChild(mark);
-  }
   const time = document.createElement("div");
   time.className = "time";
   time.textContent = clock(message.createdAt);

@@ -1,7 +1,9 @@
 // 她的操作台。网页只显示现在的情况，不派「去看什么」。
-// 这里没有钥匙。花费上限的数字和依据由后端给，不写死成他已经定过的金额。
+// 默认收起，点一下再展开。这里没有钥匙，也不把开发说明写到页面上。
 
 (function () {
+  const box = () => document.getElementById("console");
+  const toggle = () => document.getElementById("console-toggle");
   const stateNode = () => document.getElementById("console-state");
 
   function linesOf(data) {
@@ -19,6 +21,19 @@
       p.textContent = line;
       node.appendChild(p);
     }
+    const btn = toggle();
+    const root = box();
+    if (btn) btn.textContent = root && !root.classList.contains("is-collapsed") ? "她现在" : lines[0] || "她现在";
+  }
+
+  function setOpen(open) {
+    const root = box();
+    const btn = toggle();
+    if (!root || !btn) return;
+    root.classList.toggle("is-collapsed", !open);
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+    const first = stateNode() && stateNode().querySelector("p");
+    btn.textContent = open ? "她现在" : (first && first.textContent) || "她现在";
   }
 
   async function refresh() {
@@ -37,6 +52,13 @@
   }
 
   function start() {
+    const btn = toggle();
+    if (btn) {
+      btn.addEventListener("click", () => {
+        const root = box();
+        setOpen(Boolean(root && root.classList.contains("is-collapsed")));
+      });
+    }
     refresh();
     setInterval(refresh, 30000);
     document.addEventListener("visibilitychange", () => {

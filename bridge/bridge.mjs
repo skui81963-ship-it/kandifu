@@ -595,6 +595,7 @@ export function createBridge(config, token, { startAgentImpl = startAgent } = {}
   // 开一件新任务。网页（本机）和手机远程（信箱）都走这里，所以检查完全一样。
   const startTask = (rawTask, subdir) => {
     const task = String(rawTask || "").trim();
+    if (isGlanceTask(task)) return { status: 400, body: { error: "这不是交给写代码助手的活。", code: "glance_not_agent" } };
     if (!task) return { status: 400, body: { error: "任务是空的。" } };
     if (task.length > 8000) return { status: 400, body: { error: "任务太长了。" } };
     if (config.agentMode === "http") {
@@ -680,7 +681,7 @@ export function createRemotePoller(config, server, { fetchImpl = fetch, log = co
     try {
       res = await fetchImpl(base + route, {
         method: "POST",
-        headers: { Authorization: "Bearer " + remote.token, "Content-Type": "application/json" },
+        headers: { Authorization: "Bearer " + remote.token, "Content-Type": "application/json", "X-Kandifu-Glance": "1" },
         body: JSON.stringify(body || {}),
         signal: AbortSignal.timeout(20000),
       });

@@ -63,6 +63,14 @@ const SCHEMA = [
   )`,
 ];
 
+async function ensureBridgeGlanceColumn(env) {
+  try {
+    await env.DB.prepare("ALTER TABLE agent_bridge ADD COLUMN glance_ok INTEGER NOT NULL DEFAULT 0").run();
+  } catch {
+    /* 这一列已经有了 */
+  }
+}
+
 const ready = new WeakSet();
 
 async function ensureSchema(env) {
@@ -70,6 +78,7 @@ async function ensureSchema(env) {
   const statements = SCHEMA.map((sql) => env.DB.prepare(sql));
   if (typeof env.DB.batch === "function") await env.DB.batch(statements);
   else for (const statement of statements) await statement.run();
+  await ensureBridgeGlanceColumn(env);
   ready.add(env.DB);
 }
 
@@ -172,6 +181,11 @@ async function saveState(env, state, now) {
 async function bridgeOnline(env, now) {
   const row = await env.DB.prepare("SELECT last_seen FROM agent_bridge WHERE id = 1").first();
   return Boolean(row && row.last_seen && now - row.last_seen < BRIDGE_ONLINE_MS);
+}
+
+async function bridgeCanGlance(env, now) {
+  const row = await env.DB.prepare("SELECT last_seen, glance_ok FROM agent_bridge WHERE id = 1").first();
+  return Boolean(row && row.last_seen && now - row.last_seen < BRIDGE_ONLINE_MS && Number(row.glance_ok) === 1);
 }
 
 async function readCard(env) {
@@ -293,7 +307,7 @@ export async function settleGlance(env, row, result, now, { fetchImpl } = {}) {
         opened: true,
         query: payload.query || "",
         dose,
-        note: "字读回来了，但花费到了暂定上限，这一次没有再花钱去感受，激素没动。",
+        note: "字读回来了，但花费到了上限，这一次没有再往下感受。",
       });
       await saveState(env, state, now);
       await share(env, "我看了一点，这一回没有再往下感受。", now);
@@ -317,7 +331,7 @@ export async function settleGlance(env, row, result, now, { fetchImpl } = {}) {
       query: payload.query || "",
       dose,
       feeling: felt.feeling,
-      note: "她看完了。感受经过现在的基础人格，激素已经被推动。分享先出现在网页聊天里。",
+      note: "她看完了。",
     });
     await saveState(env, state, now);
     try {
@@ -431,6 +445,10 @@ export async function runGlance(env, now = Date.now(), deps = {}) {
     await saveState(env, state, now);
     return { ...report, skipped: "computer-off", urge: state.urge };
   }
+  if (!(await bridgeCanGlance(env, now))) {
+    await saveState(env, state, now);
+    return { ...report, skipped: "bridge-no-glance", urge: state.urge };
+  }
   if (now < state.refractoryUntil) {
     await saveState(env, state, now);
     return { ...report, skipped: "refractory", urge: state.urge };
@@ -443,7 +461,7 @@ export async function runGlance(env, now = Date.now(), deps = {}) {
   if (!env.DEEPSEEK_API_KEY) {
     state.phase = "held";
     state.refractoryUntil = now + refractoryMs(hormones, rand);
-    state.last = note(now, { look: null, note: "她醒了。没有 DEEPSEEK_API_KEY，这一次没有花钱替她决定，也没有打开浏览器。" });
+    state.last = note(now, { look: null, note: "她醒了，这一次没有打开浏览器。" });
     await saveState(env, state, now);
     return { ...report, skipped: "no-key", woke: true, urge: state.urge };
   }
@@ -454,7 +472,7 @@ export async function runGlance(env, now = Date.now(), deps = {}) {
   if (!budgetAllows(state.spent, cap, planned)) {
     state.phase = "held";
     state.refractoryUntil = now + refractoryMs(hormones, rand);
-    state.last = note(now, { look: null, note: "她有点想动，但花费到了暂定上限，这一次没有去看。" });
+    state.last = note(now, { look: null, note: "她有点想动，但花费到了上限，这一次没有去看。" });
     await saveState(env, state, now);
     return { ...report, skipped: "budget", woke: true, urge: state.urge };
   }
@@ -501,7 +519,7 @@ export async function runGlance(env, now = Date.now(), deps = {}) {
     query: choice.query,
     kind: choice.kind || "",
     dose,
-    note: "她决定去看。长度是按激素抽的：" + doseLine(dose) + " 正在等他的电脑打开浏览器。",
+    note: "她决定去看，正在等他的电脑打开浏览器。",
   });
   await saveState(env, state, now);
   await env.DB.prepare(
@@ -524,6 +542,7 @@ export async function glanceView(env, now = Date.now()) {
   const tz = await tzOf(env);
   const state = await loadState(env, now);
   const online = await bridgeOnline(env, now);
+  const canGlance = await bridgeCanGlance(env, now);
   const cap = capYuan(env);
   let idleHours = 0;
   let sadNow = false;
@@ -536,14 +555,19 @@ export async function glanceView(env, now = Date.now()) {
   }
   const moodLine =
     idleHours >= 1 && sadNow
-      ? "上次聊完后心情还沉着。过一段时间她可能自己上网，看不看仍由她定。"
+      ? "上次聊完后心情还沉着。"
       : state.last && state.last.note
         ? state.last.note
-        : "心情归位跟着她自己上网：看到的内容再推动激素。";
+        : "她这会儿还没有自己去看。";
+  const computerLine = !online
+    ? "他的电脑没开着。"
+    : canGlance
+      ? "他的电脑开着。"
+      : "他的电脑开着，但这台桥还不能替她打开浏览器。";
   const lines = [
-    `想动的劲：${state.urge.toFixed(2)} / 1。${online ? "电脑桥开着。" : "电脑桥没开，不会打开浏览器。"}`,
+    `想动的劲：${state.urge.toFixed(2)} / 1。${computerLine}`,
     moodLine,
-    `花费：本月 ${yuanText(state.spent)}，暂定上限 ${yuanText(cap)}。看完的话暂定出现在聊天里。`,
+    `花费：本月 ${yuanText(state.spent)} / ${yuanText(cap)}。`,
   ];
   return {
     console: true,

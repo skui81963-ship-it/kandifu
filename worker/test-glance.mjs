@@ -117,7 +117,7 @@ async function seed(env, now, patch = {}) {
 async function online(env, now) {
   await ready(env, now);
   await env.DB.prepare(
-    "INSERT INTO agent_bridge (id, last_seen) VALUES (1, ?1) ON CONFLICT(id) DO UPDATE SET last_seen = ?1",
+    "INSERT INTO agent_bridge (id, last_seen, glance_ok) VALUES (1, ?1, 1) ON CONFLICT(id) DO UPDATE SET last_seen = ?1, glance_ok = 1",
   )
     .bind(now)
     .run();
@@ -263,7 +263,8 @@ await check("没有钥匙就只记下她醒了，不编她想看什么", async (
   assert.equal(report.skipped, "no-key");
   assert.equal(report.woke, true);
   const view = await glanceView(env, now);
-  assert.match(view.lines.join("\n"), /DEEPSEEK_API_KEY/);
+  assert.match(view.lines.join("\n"), /没有打开浏览器/);
+  assert.equal(view.lines.join("\n").includes("DEEPSEEK_API_KEY"), false);
   assert.equal(JSON.stringify(view).includes("sk-"), false);
 });
 
@@ -412,7 +413,7 @@ await check("打开了并读到字，才按基础人格推动激素，记忆和�
   assert.match(box.text, /灯还亮着/);
   const view = await glanceView(env, now);
   assert.equal(view.shareProvisional, true);
-  assert.match(view.lines.join("\n"), /暂定/);
+  assert.doesNotMatch(view.lines.join("\n"), /暂定|定过金额|分享去哪|开发/);
   assert.equal(JSON.stringify(view).includes("sk-"), false);
 });
 
@@ -540,6 +541,38 @@ await check("上次聊完后她伤心，过一段时间自己上网，情绪变�
   assert.match(box.text, /窗边有一块光/);
 });
 
+await check("旧桥开着但不支持去看时，不把这件事交出去，情绪也不动", async () => {
+  const now = Date.now();
+  const env = freshEnv({ DEEPSEEK_API_KEY: "sk-glance-test" });
+  const mind = freshMind(now, TZ);
+  mind.hormones.cortisol = 6.8;
+  mind.hormones.dopamine = 3.4;
+  mind.hormonesAt = now;
+  mind.lastChatAt = now - 3 * 60 * 60 * 1000;
+  await saveMind(env, mind, now);
+  await ready(env, now);
+  await env.DB.prepare(
+    "INSERT INTO agent_bridge (id, last_seen, glance_ok) VALUES (1, ?1, 0) ON CONFLICT(id) DO UPDATE SET last_seen = ?1, glance_ok = 0",
+  )
+    .bind(now)
+    .run();
+  await seed(env, now, { urge: 0.99 });
+  let calls = 0;
+  const report = await runGlance(env, now, {
+    random: () => 0.5,
+    fetchImpl: async () => {
+      calls += 1;
+      throw new Error("旧桥不该让她去看");
+    },
+  });
+  assert.equal(report.skipped, "bridge-no-glance");
+  assert.equal(calls, 0);
+  const jobs = await env.DB.prepare("SELECT COUNT(*) AS n FROM agent_jobs").first();
+  assert.equal(Number(jobs.n), 0);
+  const after = await loadMind(env, now);
+  assert.equal(after.hormones.cortisol, 6.8);
+});
+
 await check("电脑没开着时，伤心不会因为假装上网而换成别的情绪", async () => {
   const t0 = localToUtc("2026-12-24", "09:00", TZ);
   const env = freshEnv({ DEEPSEEK_API_KEY: "sk-glance-test" });
@@ -579,7 +612,7 @@ await check("操作台只给现在的情况，不接受派任务", async () => {
   assert.equal(body.console, true);
   assert.match(body.medium, /由她自己定/);
   assert.match(body.lines.join("\n"), /想动的劲/);
-  assert.match(body.lines.join("\n"), /暂定/);
+  assert.doesNotMatch(body.lines.join("\n"), /暂定|定过金额|分享去哪|他没定/);
   const posted = await worker.fetch(new Request("https://worker.test/api/glance", { method: "POST", headers }), env, { waitUntil() {} });
   assert.equal(posted.status, 405);
 });

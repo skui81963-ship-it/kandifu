@@ -97,6 +97,7 @@ await check("去看的信不交给写代码的助手", async () => {
     fetchImpl: async (url, opts) => {
       const u = String(url);
       if (u.endsWith("/bridge/jobs/claim")) {
+        assert.equal(opts.headers["X-Kandifu-Glance"], "1");
         return json(200, { job: { id: "g1", task: packGlanceTask({ query: "灯", dose: { unit: "minutes", value: 2 } }), subdir: "" } });
       }
       if (u.includes("/result")) {

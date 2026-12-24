@@ -667,7 +667,7 @@ code {
     -webkit-backdrop-filter: blur(20px) saturate(1.4);
     backdrop-filter: blur(20px) saturate(1.4);
   }
-  #page-chat .console { margin: 8px 12px 0; background: rgba(255, 252, 247, 0.72); }
+  #page-chat .console { margin: 6px 12px 0; background: rgba(255, 252, 247, 0.72); }
   #page-chat .messages { padding: 14px 16px 8px; }
   #page-chat .msg-col { max-width: 88%; }
   #page-chat .bubble {
@@ -1048,7 +1048,7 @@ code {
   }
   /* 顶上留 16px 给把手 */
   #page-chat::before { content: ""; flex: none; height: 16px; }
-  #page-chat .console { margin: 2px 12px 0; background: rgba(255, 252, 247, 0.72); }
+  #page-chat .console { margin: 2px 10px 0; padding: 2px 8px; background: rgba(255, 252, 247, 0.72); }
 
   /* 把手：看得见的是 36×5 的短横条，能点的是 44px 高、整张卡片宽的一条 */
   .card-handle {
@@ -1388,32 +1388,36 @@ code {
 .agent-card.waiting .agent-progress { color: var(--muted); }
 @keyframes agent-wait { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }
 
-/* 她的操作台：只显示现在的情况，不放派任务的按钮。 */
+/* 她的操作台：只显示现在的情况，不放派任务的按钮。默认收起，点一下再展开。 */
 .console {
   flex: none;
-  margin: 8px 14px 0;
-  padding: 6px 10px;
-  max-height: none;
-  overflow: visible;
+  margin: 6px 14px 0;
+  padding: 4px 8px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 12px;
   background: rgba(255, 252, 247, 0.78);
 }
-.console-kicker {
+.console-toggle {
+  display: block;
+  width: 100%;
   margin: 0;
-  font-family: var(--serif);
-  font-size: 0.88rem;
-  letter-spacing: 0.06em;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
 }
-.console-line,
+.console.is-collapsed .console-state { display: none; }
 .console-state p {
   margin: 2px 0 0;
-  color: var(--ink, #3d342c);
+  color: var(--muted);
   font-size: 0.72rem;
   line-height: 1.35;
 }
-.console-state p { color: var(--muted); }
-.glance-note { color: var(--gold-deep); }
 
 /* ---------- 学习专注模式 ---------- */
 /* 专注中才出现的小条：计时 + 结束。不专注时整个藏起来，页面和以前一样。 */

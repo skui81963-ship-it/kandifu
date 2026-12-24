@@ -35,7 +35,16 @@ async function ensureSchema(env) {
   await env.DB.prepare(
     "CREATE TABLE IF NOT EXISTS agent_bridge (id INTEGER PRIMARY KEY CHECK (id = 1), last_seen INTEGER)",
   ).run();
+  try {
+    await env.DB.prepare("ALTER TABLE agent_bridge ADD COLUMN glance_ok INTEGER NOT NULL DEFAULT 0").run();
+  } catch {
+    /* 这一列已经有了 */
+  }
   schemaReady = true;
+}
+
+export function bridgeSupportsGlance(request) {
+  return String((request && request.headers && request.headers.get("X-Kandifu-Glance")) || "") === "1";
 }
 
 async function readBody(request, max = 20000) {
@@ -164,19 +173,25 @@ export async function handleAgentJobs(request, env, url, origin, json, { now = D
     if (!env.BRIDGE_TOKEN) return json({ error: "后端还没设置 BRIDGE_TOKEN。", code: "bridge_off" }, 503, origin);
     const given = String(request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
     if (!(await tokenMatches(given, env.BRIDGE_TOKEN))) return json({ error: "桥的令牌不对。", code: "bridge_token" }, 401, origin);
+    const glanceOk = bridgeSupportsGlance(request) ? 1 : 0;
     await env.DB.prepare(
-      "INSERT INTO agent_bridge (id, last_seen) VALUES (1, ?1) ON CONFLICT(id) DO UPDATE SET last_seen = excluded.last_seen",
+      `INSERT INTO agent_bridge (id, last_seen, glance_ok) VALUES (1, ?1, ?2)
+       ON CONFLICT(id) DO UPDATE SET last_seen = excluded.last_seen, glance_ok = excluded.glance_ok`,
     )
-      .bind(now)
+      .bind(now, glanceOk)
       .run();
 
     if (method === "POST" && path === "/bridge/jobs/claim") {
       // 先挑最早的一条，再「只在它还是 pending 时」改成 claimed。两台电脑同时来取也只会有一台拿到。
+      // 旧桥不带 X-Kandifu-Glance，拿不到 [[glance]]，免得把它当成写代码的活。
       for (let attempt = 0; attempt < 3; attempt += 1) {
         const row = await env.DB.prepare(
-          "SELECT * FROM agent_jobs WHERE status = 'pending' AND created_at >= ?1 ORDER BY created_at LIMIT 1",
+          `SELECT * FROM agent_jobs
+           WHERE status = 'pending' AND created_at >= ?1
+             AND (?2 = 1 OR task NOT LIKE '[[glance]]%')
+           ORDER BY created_at LIMIT 1`,
         )
-          .bind(now - PENDING_TTL)
+          .bind(now - PENDING_TTL, glanceOk)
           .first();
         if (!row) return json({ job: null }, 200, origin);
         const res = await env.DB.prepare(
