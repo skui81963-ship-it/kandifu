@@ -13,7 +13,9 @@ import {
   capYuan,
   chargeYuan,
   decisionMessages,
+  DEFAULT_CAP,
   DEFAULT_CAP_YUAN,
+  hasCap,
   feelingMessages,
   lingeringSad,
   moodTone,
@@ -184,12 +186,18 @@ await check("阅读长度是随机量，不写死五条，类型可以空着", (
   assert.equal(sampleDose(hormones, "", () => 0.5).kind, "");
 });
 
-await check("花费上限默认 30，并写明不是他定的；到顶就停", () => {
+await check("测试期默认不设上限；0 仍表示不再花钱；恢复上限后到顶就停", () => {
   assert.equal(DEFAULT_CAP_YUAN, 30);
-  assert.equal(capYuan({}), 30);
+  assert.equal(DEFAULT_CAP, null);
+  assert.equal(capYuan({}), null);
+  assert.equal(hasCap(capYuan({})), false);
+  assert.equal(capYuan({ GLANCE_CAP_YUAN: "30" }), 30);
   assert.equal(capYuan({ GLANCE_CAP_YUAN: "0" }), 0);
+  assert.equal(hasCap(0), true);
   assert.equal(budgetAllows(29.99, 30, 0.02), false);
   assert.equal(budgetAllows(29.98, 30, 0.02), true);
+  assert.equal(budgetAllows(100, null, 0.02), true);
+  assert.equal(budgetAllows(0, 0, 0.02), false);
   assert.ok(chargeYuan(10) >= 0.02);
   assert.ok(chargeYuan(2_000_000) > 1);
 });
@@ -333,7 +341,7 @@ await check("她决定去看时才排队，长度在任务里，网址不写死"
 
 await check("花费到顶就不再调用", async () => {
   const now = Date.now();
-  const env = freshEnv({ DEEPSEEK_API_KEY: "sk-glance-test" });
+  const env = freshEnv({ DEEPSEEK_API_KEY: "sk-glance-test", GLANCE_CAP_YUAN: "30" });
   await online(env, now);
   await seed(env, now, { urge: 0.99, spent: 29.99 });
   let calls = 0;
@@ -349,6 +357,88 @@ await check("花费到顶就不再调用", async () => {
   const view = await glanceView(env, now);
   assert.match(view.budget.basis, /没有为/);
   assert.equal(view.budget.capYuan, 30);
+  assert.equal(view.budget.blocked, true);
+  assert.match(view.lines.join("\n"), /花费：本月 29\.99 \/ 30\.00。/);
+});
+
+await check("测试期花费超过原来的上限仍会去看，并且继续记账", async () => {
+  const now = Date.now();
+  const env = freshEnv({ DEEPSEEK_API_KEY: "sk-glance-test" });
+  await online(env, now);
+  await seed(env, now, { urge: 0.99, spent: 29.99, calls: 3 });
+  let calls = 0;
+  const report = await runGlance(env, now, {
+    random: () => 0.5,
+    fetchImpl: async () => {
+      calls += 1;
+      return modelResponse({ look: false, query: "", kind: "" });
+    },
+  });
+  assert.equal(report.woke, true);
+  assert.equal(report.look, false);
+  assert.equal(calls, 1);
+  const view = await glanceView(env, now);
+  assert.equal(view.budget.capYuan, null);
+  assert.equal(view.budget.blocked, false);
+  assert.ok(view.budget.spentYuan > 29.99);
+  assert.equal(view.budget.calls, 4);
+  assert.match(view.lines.join("\n"), /花费：本月 /);
+  assert.doesNotMatch(view.lines.join("\n"), /\/ 30/);
+  assert.doesNotMatch(view.lines.join("\n"), /不设限|测试期|暂定/);
+});
+
+await check("上限写成 0 仍不再花钱去看", async () => {
+  const now = Date.now();
+  const env = freshEnv({ DEEPSEEK_API_KEY: "sk-glance-test", GLANCE_CAP_YUAN: "0" });
+  await online(env, now);
+  await seed(env, now, { urge: 0.99, spent: 0 });
+  let calls = 0;
+  const report = await runGlance(env, now, {
+    random: () => 0.5,
+    fetchImpl: async () => {
+      calls += 1;
+      return modelResponse({ look: true, query: "不该看", kind: "" });
+    },
+  });
+  assert.equal(report.skipped, "budget");
+  assert.equal(calls, 0);
+  const view = await glanceView(env, now);
+  assert.equal(view.budget.capYuan, 0);
+  assert.equal(view.budget.blocked, true);
+});
+
+await check("不设限时字读回来仍会感受，花费继续记", async () => {
+  const now = Date.now();
+  const env = freshEnv({ DEEPSEEK_API_KEY: "sk-glance-test" });
+  const card = { name: "测试", personality: "温和，固定的性格", speakingStyle: "短句" };
+  await putPersona(env, { card, memories: [], notes: [], recent: [] }, now);
+  const mind = freshMind(now, TZ);
+  mind.hormones.dopamine = 5;
+  mind.hormonesAt = now;
+  await saveMind(env, mind, now);
+  await seed(env, now, { phase: "opening", jobId: "job-uncapped", urge: 0.05, spent: 40, calls: 8 });
+  const task = packGlanceTask({ v: 1, query: "夜里的灯", kind: "", dose: { kind: "", unit: "minutes", value: 6 }, at: now });
+  let calls = 0;
+  const settled = await settleGlance(
+    env,
+    { id: "job-uncapped", task },
+    { glance: { opened: true, excerpt: "窗边的灯还亮着", dose: { unit: "minutes", value: 6 } } },
+    now,
+    {
+      fetchImpl: async () => {
+        calls += 1;
+        return modelResponse({ feeling: "灯还在就安心", share: "灯还亮着。", hormones: { dopamine: 0.4 } });
+      },
+    },
+  );
+  assert.equal(settled.felt, true);
+  assert.equal(calls, 1);
+  const after = await loadMind(env, now);
+  assert.equal(after.hormones.dopamine, 5.4);
+  const view = await glanceView(env, now);
+  assert.ok(view.budget.spentYuan > 40);
+  assert.equal(view.budget.calls, 9);
+  assert.equal(view.budget.capYuan, null);
 });
 
 await check("跨月把这笔账清掉，不把上个月的上限一直算着", async () => {
@@ -612,7 +702,9 @@ await check("操作台只给现在的情况，不接受派任务", async () => {
   assert.equal(body.console, true);
   assert.match(body.medium, /由她自己定/);
   assert.match(body.lines.join("\n"), /想动的劲/);
-  assert.doesNotMatch(body.lines.join("\n"), /暂定|定过金额|分享去哪|他没定/);
+  assert.match(body.lines.join("\n"), /花费：本月 0\.00。/);
+  assert.doesNotMatch(body.lines.join("\n"), /\/ 30/);
+  assert.doesNotMatch(body.lines.join("\n"), /暂定|定过金额|分享去哪|他没定|不设限|测试期/);
   const posted = await worker.fetch(new Request("https://worker.test/api/glance", { method: "POST", headers }), env, { waitUntil() {} });
   assert.equal(posted.status, 405);
 });

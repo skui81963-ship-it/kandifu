@@ -986,7 +986,7 @@ export default {
     ctx.waitUntil(cleanupAgentFiles(env, now).catch((err) => console.log("agent files cleanup", err && err.message)));
     // 每晚当地时间 3 点那一小时整理一次。没有 DeepSeek 钥匙就跳过，不影响提醒。
     ctx.waitUntil(runNightlyDream(env, now).catch((err) => console.log("dream", err && err.message)));
-    // 她自己攒想动的劲。不是钟点任务。电脑没开着或花费到顶时不会去看，也不改做梦。
+    // 她自己攒想动的劲。不是钟点任务。电脑没开着时不会去看；设了上限且花费到顶时也不会去看。不改做梦。
     ctx.waitUntil(runGlance(env, now).catch((err) => console.log("glance", err && err.message)));
   },
 };

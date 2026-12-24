@@ -47,7 +47,7 @@
 | `worker/src/store.js` `secure.js` `push.js` | 第二版：数据库读写、云端人设加密、推送 |
 | `worker/src/agentjobs.js` | 手机远程的「信箱」：手机派的活放在这里，家里电脑上的小助手桥来取 |
 | `worker/src/agentfiles.js` | 手机远程的文件回传：电脑把做好的文件传到 R2，手机换一个 5 分钟有效的链接下载，7 天后自动删 |
-| `worker/src/glance.js` `glancestore.js` | 她自己攒劲、决定看不看；阅读长度按激素抽；花费到暂定上限就停。上次聊完后心情还沉着时，过一段时间她会自己上网，看到的内容再推动激素 |
+| `worker/src/glance.js` `glancestore.js` | 她自己攒劲、决定看不看；阅读长度按激素抽；花费照常记账。测试期内先不设上限；以后恢复上限后，到顶就停。上次聊完后心情还沉着时，过一段时间她会自己上网，看到的内容再推动激素 |
 | `bridge/glance.mjs` | 在他的 Windows 电脑上打开浏览器，并在那台电脑上把页面文字读回来 |
 | `worker/migrations/` | 第二版：数据库（D1）的建表语句（`0004_agent_files.sql` 是文件回传的记录表） |
 | `worker/wrangler.toml` | 模型名、允许哪些网页调用（`ALLOWED_ORIGINS`） |
@@ -174,7 +174,7 @@ python3 -m http.server 5500
 
 看到的文字不改基础人格。有角色卡时只拿来读：内容先经过这套性格，再推动已有的六项激素（dopamine、oxytocin、cortisol、serotonin、melatonin、desire）。没有角色卡就不另编一套性格。看完想说的话先出现在这个网页的聊天里，分享去哪他还没定，所以是暂定。
 
-花费有一个暂定上限，避免把余额花完。默认每月 30，单位按以前做梦那句「预算30」当时理解成的元来记，币种他没有确认，这个数字也不是他为「自己去看」定的。估价故意偏高。环境变量 `GLANCE_CAP_YUAN` 可以改这个暂定数字。钥匙仍然只放 Secret，用的是已经在用的 `DEEPSEEK_API_KEY`。
+花费照常记账，估价故意偏高。测试期内先不设上限，她自己上网不会因为花费到顶而被拦住。操作台上只显示本月已花的金额。以后要恢复上限：在 `worker/wrangler.toml` 的 `[vars]` 写 `GLANCE_CAP_YUAN = "30"`，或把 `worker/src/glance.js` 里的 `DEFAULT_CAP` 改回 `DEFAULT_CAP_YUAN`（暂定每月 30，单位按以前做梦那句「预算30」当时理解成的元来记，币种他没有确认，这个数字也不是他为「自己去看」定的）。写成 `0` 就不再花钱去看，不要用 `0` 表示不设限。钥匙仍然只放 Secret，用的是已经在用的 `DEEPSEEK_API_KEY`。
 
 浏览器要在他的 Windows 电脑上打开。家里的小助手桥开着、并且配了手机远程之后，才会去取这件事并执行 `start` 打开默认浏览器。这一步的代码在仓库里，并没有在他的电脑上跑过。云端不会自己去把页面抓下来当作她看过。
 
