@@ -32,6 +32,7 @@
 # 想改这个暂定数字再部署时，可以加一行 GLANCE_CAP_YUAN = "30"（这不是秘密）。写成 0 就不再花钱去看。
 # 动作库让她自己看图（worker/src/studio.js）用同一把钥匙，模型是 deepseek-flash
 # （deepseek-v4-pro 不收图片）。可选变量 DEEPSEEK_VISION_MODEL，默认 deepseek-flash。
+# 她看视频时截回来的画面也用这把钥匙和这个看图模型，不另要新的钥匙。
 # 图存在已有的 R2，前缀 studio/。不要把图或钥匙写进仓库。
 # 做梦前把心情、对他的印象和记忆球抄到已有的 R2（FILES）里，前缀 mind/savepoints/，只留最近 7 天。
 # 建表：npx wrangler d1 migrations apply kandifu-db --remote（worker/migrations/0007_mind.sql）
