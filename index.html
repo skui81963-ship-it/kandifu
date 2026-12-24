@@ -1,9 +1,26 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" class="is-booting">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#f3efe6" />
+    <style>
+      html.is-booting,
+      html.is-booting body { background: #f3efe6; overflow: hidden; }
+      #boot-load {
+        position: fixed;
+        inset: 0;
+        z-index: 200;
+        display: grid;
+        place-items: center;
+        background:
+          radial-gradient(900px 420px at 50% -10%, rgba(255, 255, 255, 0.9), transparent 55%),
+          radial-gradient(700px 380px at 100% 0%, rgba(212, 175, 120, 0.28), transparent 50%),
+          linear-gradient(180deg, #f7f3ea, #ebe2d2);
+      }
+      #boot-load[hidden] { display: none !important; }
+      #boot-donut { width: min(42vw, 168px); height: min(42vw, 168px); display: block; }
+    </style>
     <!-- 手机「添加到主屏幕」以后，像一个 App 一样全屏打开（没有地址栏）。 -->
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -34,7 +51,16 @@
       js/ 里的文件是行为
       图片和脚本都用相对路径，这样放到 GitHub Pages 的子目录里也能找到。
     -->
-    <div class="app" data-page="chat">
+    <div id="boot-load" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="加载中">
+      <canvas id="boot-donut" width="168" height="168" aria-hidden="true"></canvas>
+    </div>
+    <noscript>
+      <style>
+        #boot-load { display: none !important; }
+        html.is-booting, html.is-booting body { overflow: auto; }
+      </style>
+    </noscript>
+    <div class="app" data-page="chat" aria-hidden="true">
       <!--
         立绘。没有私密动作库时，仍是一张图，换图走 js/app.js 的 setCg(url)。
         有动作库时（js/scene.js），人物、椅子、背景分成三层，只换人物那一层。
@@ -308,7 +334,7 @@
       <div id="toast" class="toast" role="status" aria-live="polite"></div>
     </div>
 
-    <div id="diary-reader" class="diary-reader" hidden>
+    <div id="diary-reader" class="diary-reader" hidden aria-hidden="true">
       <button id="diary-back" class="diary-back" type="button" aria-label="合上日记"></button>
       <div class="diary-sheet" role="dialog" aria-modal="true" aria-label="日记">
         <img id="diary-open-img" class="diary-open" alt="" />
@@ -328,6 +354,7 @@
     <script src="js/cloud.js"></script>
     <script src="js/chat-sync.js"></script>
     <script src="js/image.js"></script>
+    <script src="js/loader.js"></script>
     <script src="js/scene.js"></script>
     <script src="js/app.js"></script>
     <script src="js/console.js"></script>

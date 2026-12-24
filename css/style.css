@@ -20,6 +20,39 @@
 
 html, body { margin: 0; height: 100%; }
 
+html.is-booting,
+html.is-booting body { overflow: hidden; }
+
+#boot-load {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  background:
+    radial-gradient(900px 420px at 50% -10%, rgba(255, 255, 255, 0.9), transparent 55%),
+    radial-gradient(700px 380px at 100% 0%, rgba(212, 175, 120, 0.28), transparent 50%),
+    linear-gradient(180deg, #f7f3ea, #ebe2d2);
+  transition: opacity 0.2s ease;
+}
+#boot-load[hidden] { display: none !important; }
+#boot-load.is-done { opacity: 0; pointer-events: none; }
+#boot-donut {
+  width: min(42vw, 168px);
+  height: min(42vw, 168px);
+  display: block;
+}
+@media (min-width: 900px) {
+  #boot-donut {
+    width: 196px;
+    height: 196px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #boot-load { transition: none; }
+}
+
 body {
   color: var(--ink);
   font-family: var(--sans);
