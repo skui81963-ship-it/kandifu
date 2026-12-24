@@ -480,6 +480,7 @@
     if (!active()) return null;
     const studio = {
       fallbackId: pack.fallbackId,
+      currentId: poseId || pack.fallbackId,
       poses: pack.poses.map((pose) => ({ id: pose.id, note: pose.note || "" })),
     };
     if (pendingInbox) studio.inboxId = pendingInbox;
@@ -566,7 +567,9 @@
   }
 
   function afterReply({ poses, avatars, look, imageDataUrl }) {
+    // 有编号就换那张；没写或对不上，回到平时那张。上一轮的画面不留下来。
     if (poses && poses.length) applyPose(poses[poses.length - 1]);
+    else if (active()) applyPose(pack.fallbackId);
     if (avatars && avatars.length) {
       adoptAvatar(avatars[avatars.length - 1], imageDataUrl || "");
       if (typeof applyBuddy === "function") applyBuddy();

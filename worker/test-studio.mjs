@@ -80,6 +80,9 @@ await check("用法说明里没有我们起的表情名字", () => {
   assert.match(STUDIO_RULES, /\[\[pose:编号\]\]/);
   assert.match(STUDIO_RULES, /问他要一张/);
   assert.match(STUDIO_RULES, /平时那张/);
+  assert.match(STUDIO_RULES, /每一轮/);
+  assert.match(STUDIO_RULES, /回到平时那张/);
+  assert.match(STUDIO_RULES, /不会留到这一轮/);
 });
 
 await check("提示词只带她自己的备注，没有动作库时不提动作库", () => {
@@ -96,8 +99,24 @@ await check("提示词只带她自己的备注，没有动作库时不提动作�
   });
   assert.match(lined, /p1：她自己写的一句/);
   assert.match(lined, /p0：还没看过/);
+  assert.match(lined, /平时那张的编号是 p0/);
   assert.match(lined, /\[\[avatar:in_abc\]\]/);
   assert.match(lined, /不要从动作库的编号里挑头像/);
+  const withCurrent = studioLines({
+    fallbackId: "p0",
+    currentId: "p1",
+    poses: [
+      { id: "p0", note: "" },
+      { id: "p1", note: "她自己写的一句" },
+    ],
+  });
+  assert.match(withCurrent, /现在画面上的编号是 p1/);
+  const badCurrent = sanitizeStudio({
+    fallbackId: "p0",
+    currentId: "没有",
+    poses: [{ id: "p0" }, { id: "p1" }],
+  });
+  assert.equal(badCurrent.currentId, "");
   for (const word of LABELS) assert.equal(lined.includes(word), false, word);
   const withPrompt = buildSystemPrompt({
     studio: { fallbackId: "p0", poses: [{ id: "p0", note: "她自己写的一句" }] },
@@ -139,9 +158,11 @@ await check("R2 里已有她的备注时，不用网页带来的句子盖掉", a
     fallbackId: "p0",
     poses: [{ id: "p0", note: "网页临时写的" }],
     inboxId: "in_pic",
+    currentId: "p0",
   });
   assert.equal(merged.poses[0].note, "她存在库里的一句");
   assert.equal(merged.inboxId, "in_pic");
+  assert.equal(merged.currentId, "p0");
 });
 
 await check("没有钥匙就不去读图", async () => {
