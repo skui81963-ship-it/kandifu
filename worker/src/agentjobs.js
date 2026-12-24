@@ -206,9 +206,18 @@ export async function handleAgentJobs(request, env, url, origin, json, { now = D
         return json({ ok: false, status: row ? row.status : "missing" }, row ? 409 : 404, origin);
       }
       const row = await getJob(env, match[1]);
-      const push = notifyDone(env, row, status, now);
-      if (waitUntil) waitUntil(push);
-      else await push;
+      if (String(row && row.task).startsWith("[[glance]]")) {
+        const pending = import("./glancestore.js").then((mod) =>
+          mod.settleGlance(env, row, data.result && typeof data.result === "object" ? data.result : { status }, now),
+        );
+        const watched = pending.catch((err) => console.log("glance", err && err.message));
+        if (waitUntil) waitUntil(watched);
+        else await watched;
+      } else {
+        const push = notifyDone(env, row, status, now);
+        if (waitUntil) waitUntil(push);
+        else await push;
+      }
       return json({ ok: true, status }, 200, origin);
     }
     return json({ error: "没有这个地址。" }, 404, origin);

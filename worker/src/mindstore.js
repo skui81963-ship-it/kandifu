@@ -141,6 +141,7 @@ export async function commitChatTurn(env, raw, recallIds, now) {
   mind.memories = pruneMemories(mind.memories.concat(made), now);
   mind.hormones = hormones;
   mind.hormonesAt = now;
+  mind.lastChatAt = now;
   mind.firstDay = false;
   await saveMind(env, mind, now);
 }
