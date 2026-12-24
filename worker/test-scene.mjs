@@ -61,6 +61,8 @@ async function loadScene() {
     console,
     URL,
     Promise,
+    AbortController,
+    queueMicrotask,
     Map,
     Set,
     Math,
@@ -88,7 +90,28 @@ async function loadScene() {
       return { ok: false };
     },
     Image: class {
-      set src(_) {}
+      constructor() {
+        this.complete = false;
+        this.naturalWidth = 0;
+        this.onload = null;
+        this.onerror = null;
+      }
+      set src(value) {
+        this._src = value;
+        const self = this;
+        queueMicrotask(() => {
+          if (!value || String(value).includes("missing")) {
+            if (self.onerror) self.onerror();
+            return;
+          }
+          self.complete = true;
+          self.naturalWidth = 8;
+          if (self.onload) self.onload();
+        });
+      }
+      get src() {
+        return this._src || "";
+      }
     },
     matchMedia() {
       return { matches: true };
@@ -182,6 +205,16 @@ await check("她写了不同编号时，按她写的换", async () => {
   const { scene } = await loadScene();
   scene.afterReply({ poses: ["p2"], userText: "试一下换一个表情，亲爱的" });
   assert.equal(poseOf(scene), "p2");
+});
+
+await check("打开后九张里已有的表情都已经取到，换表情不用再等后台", async () => {
+  const { scene } = await loadScene();
+  scene.applyPose("p1");
+  assert.equal(poseOf(scene), "p1");
+  assert.ok(scene.currentFigureUrl());
+  scene.applyPose("p2");
+  assert.equal(poseOf(scene), "p2");
+  assert.ok(scene.currentFigureUrl());
 });
 
 if (failed) {

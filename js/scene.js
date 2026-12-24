@@ -67,6 +67,54 @@
   }
 
   const objectWait = new Map();
+  const FETCH_MS = 60000;
+  const DECODE_MS = 20000;
+
+  function boot() {
+    return window.KandifuBoot || { begin() {}, step() {}, finish() {} };
+  }
+
+  async function fetchWithTimeout(url, opts) {
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = setTimeout(() => {
+      if (ctrl) ctrl.abort();
+    }, FETCH_MS);
+    try {
+      return await fetch(url, ctrl ? { ...opts, signal: ctrl.signal } : opts);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function decodeImage(src) {
+    return new Promise((resolve) => {
+      if (!src) {
+        resolve(false);
+        return;
+      }
+      const img = new Image();
+      let settled = false;
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        img.onload = null;
+        img.onerror = null;
+        resolve(ok);
+      };
+      const timer = setTimeout(() => finish(false), DECODE_MS);
+      img.onload = () => finish(true);
+      img.onerror = () => finish(false);
+      img.src = src;
+      if (img.complete && img.naturalWidth) finish(true);
+    });
+  }
+
+  async function readyUrl(url) {
+    const src = await asObjectUrl(url);
+    if (!src) return "";
+    return (await decodeImage(src)) ? src : "";
+  }
 
   async function asObjectUrl(url) {
     if (!url) return "";
@@ -75,7 +123,7 @@
     const task = (async () => {
       const base = worker();
       if (!base) return "";
-      const res = await fetch(base + url, { headers: headers() });
+      const res = await fetchWithTimeout(base + url, { headers: headers() });
       if (!res.ok) return "";
       return URL.createObjectURL(await res.blob());
     })();
@@ -234,7 +282,12 @@
     if (pose.src) return pose.src;
     if (pose.loading) return pose.loading;
     pose.loading = (async () => {
-      const src = await asObjectUrl(pose.file);
+      let src = "";
+      try {
+        src = await readyUrl(pose.file);
+      } catch {
+        src = "";
+      }
       pose.src = src || "";
       pose.loading = null;
       if (!src) {
@@ -257,7 +310,7 @@
       showFigure(pose.src);
       return pose.id;
     }
-    // 图还在后台下。先记下要换的编号，到了再换画面，避免先闪回平时那张。
+    // 万一这张还没到，先记下编号，到了再换画面，避免先闪回平时那张。
     rememberPose(pose);
     const queued = warmQueue.indexOf(pose);
     if (queued >= 0) warmQueue.splice(queued, 1);
@@ -316,7 +369,7 @@
     if (!pack) return "";
     if (pack.diaryOpenUrl) return pack.diaryOpenUrl;
     if (!pack.diaryOpenFile) return "";
-    pack.diaryOpenUrl = await asObjectUrl(pack.diaryOpenFile);
+    pack.diaryOpenUrl = await readyUrl(pack.diaryOpenFile);
     const opened = $("diary-open-img");
     if (opened && pack.diaryOpenUrl) opened.src = pack.diaryOpenUrl;
     return pack.diaryOpenUrl;
@@ -451,52 +504,50 @@
     const curtainFile = sceneFile(raw.curtains, localBase);
     const closedFile = sceneFile(raw.diaryClosed, localBase);
     const openFile = sceneFile(raw.diaryOpen, localBase);
-    const startId = poses.some((pose) => pose.id === savedPoseId()) ? savedPoseId() : fallbackId;
-    const startPose = poses.find((pose) => pose.id === startId) || poses[0];
-    const fallbackPose = poses.find((pose) => pose.id === fallbackId) || poses[0];
-    // 先只等当前要看见的立绘和房间、椅子、帘子、合上的日记。其余表情稍后再下。
-    const sceneReady = Promise.all([
-      asObjectUrl(roomFile),
-      asObjectUrl(chairFile),
-      asObjectUrl(curtainFile),
-      asObjectUrl(closedFile),
-    ]);
-    const attempted = new Set();
-    async function tryPose(pose) {
-      if (!pose) return "";
-      attempted.add(pose);
-      return fillPose(pose);
+    const sceneSlots = [
+      { file: roomFile, url: "" },
+      { file: chairFile, url: "" },
+      { file: curtainFile, url: "" },
+      { file: closedFile, url: "" },
+      { file: openFile, url: "" },
+    ];
+    const jobs = [];
+    for (const pose of poses) {
+      if (pose.file) jobs.push(() => fillPose(pose));
     }
-    try {
-      await tryPose(startPose);
-      if (!startPose.src && fallbackPose !== startPose) await tryPose(fallbackPose);
-      if (!poses.some((pose) => pose.src)) {
-        for (const pose of poses) {
-          if (attempted.has(pose)) continue;
-          await tryPose(pose);
-          if (pose.src) break;
-        }
+    for (const slot of sceneSlots) {
+      if (slot.file) {
+        jobs.push(async () => {
+          slot.url = await readyUrl(slot.file);
+        });
       }
-      // 还没轮到下载的表情先留着，后台再取。已经试过但没有图的，跟从前一样拿掉。
-      const kept = poses.filter((pose) => pose.src || !attempted.has(pose));
-      const [roomUrl, chairUrl, curtainsUrl, diaryClosedUrl] = await sceneReady;
-      if (!kept.some((pose) => pose.src)) return null;
-      if (!kept.some((pose) => pose.id === fallbackId)) fallbackId = kept.find((pose) => pose.src).id;
-      return {
-        fallbackId,
-        poses: kept,
-        pages,
-        roomUrl,
-        chairUrl,
-        curtainsUrl,
-        diaryClosedUrl,
-        diaryOpenUrl: "",
-        diaryOpenFile: openFile,
-      };
-    } catch (err) {
-      await sceneReady.catch(() => {});
-      throw err;
     }
+    // 九张表情和房间、椅子、帘子、日记都算进这一次加载。失败也记一笔，避免卡住。
+    boot().begin(jobs.length);
+    await Promise.all(
+      jobs.map((job) =>
+        Promise.resolve()
+          .then(job)
+          .catch(() => {})
+          .then(() => {
+            boot().step();
+          }),
+      ),
+    );
+    const kept = poses.filter((pose) => pose.src);
+    if (!kept.length) return null;
+    if (!kept.some((pose) => pose.id === fallbackId)) fallbackId = kept[0].id;
+    return {
+      fallbackId,
+      poses: kept,
+      pages,
+      roomUrl: sceneSlots[0].url,
+      chairUrl: sceneSlots[1].url,
+      curtainsUrl: sceneSlots[2].url,
+      diaryClosedUrl: sceneSlots[3].url,
+      diaryOpenUrl: sceneSlots[4].url,
+      diaryOpenFile: openFile,
+    };
   }
 
   async function pumpWarm() {
@@ -521,7 +572,7 @@
 
   async function loadLocal() {
     try {
-      const res = await fetch("dev-private/manifest.json", { cache: "no-store" });
+      const res = await fetchWithTimeout("dev-private/manifest.json", { cache: "no-store" });
       if (!res.ok) return null;
       return hydrate(await res.json(), "dev-private/");
     } catch {
@@ -533,7 +584,7 @@
     const base = worker();
     if (!base) return null;
     try {
-      const res = await fetch(base + "/api/studio", { headers: headers() });
+      const res = await fetchWithTimeout(base + "/api/studio", { headers: headers() });
       if (!res.ok) return null;
       return hydrate(await res.json(), "");
     } catch {
@@ -676,12 +727,18 @@
   async function init() {
     rememberLocalInbox();
     bindDiary();
-    pack = await loadLocal();
-    if (!pack) pack = await loadWorker();
-    if (!pack) return;
-    mount();
-    if (typeof applyBuddy === "function") applyBuddy();
-    warmRest();
+    try {
+      pack = await loadLocal();
+      if (!pack) pack = await loadWorker();
+      if (!pack) return;
+      mount();
+      if (typeof applyBuddy === "function") applyBuddy();
+      warmRest();
+    } catch {
+      /* 图没齐也要揭开加载层，避免一直停在甜甜圈 */
+    } finally {
+      boot().finish();
+    }
   }
 
   window.KandifuScene = {
