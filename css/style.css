@@ -201,6 +201,40 @@ main { flex: 1; min-height: 0; display: flex; }
 
 .msg.user .time { text-align: right; }
 
+/* 点自己的消息后出现「撤回」。手机和电脑都用点按，不靠悬停。 */
+.msg-retract {
+  display: none;
+  margin-top: 6px;
+  padding: 6px 12px;
+  min-height: 36px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 252, 247, 0.92);
+  color: var(--gold-deep, #9a6b1f);
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+.msg.user .msg-retract { margin-left: auto; }
+.msg.show-retract .msg-retract { display: inline-flex; align-items: center; }
+.msg.user .bubble { cursor: pointer; }
+.msg.retracted .bubble,
+.bubble.retracted {
+  background: transparent;
+  border: 0;
+  padding: 4px 2px;
+  color: var(--muted);
+  font-size: 0.85rem;
+  cursor: default;
+}
+.msg.focus-note .msg-retract { margin: 4px auto 0; }
+#page-chat .msg.retracted .bubble,
+#page-chat .bubble.retracted {
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+}
+
 /* 聊天里的「已记进健身记录 · 查看」小标签（手机、电脑都有）：样子像时间那一行，小一点 */
 .workout-chip {
   display: inline-flex;
@@ -641,6 +675,12 @@ code {
   }
   #page-chat .msg.user .bubble {
     background: rgba(246, 223, 170, 0.78);
+  }
+  #page-chat .msg.retracted .bubble,
+  #page-chat .msg.user.retracted .bubble {
+    background: transparent;
+    border: 0;
+    color: #5b5147;
   }
   #page-chat .time { color: #5b5147; }
   #page-chat .empty { color: #4d443b; }
@@ -1100,6 +1140,14 @@ code {
     -webkit-overflow-scrolling: touch;
   }
   #page-chat .bubble { font-size: 15px; line-height: 1.5; }
+  #page-chat .msg.retracted .bubble,
+  #page-chat .bubble.retracted {
+    background: transparent;
+    border: 0;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  #page-chat .msg-retract { min-height: 44px; }
   #page-chat .time { font-size: 11px; }
   /* 回复旁的小喇叭（js/tts.js）：看起来还是 24px，点按区域扩到 44px */
   #page-chat .tts-btn { position: relative; }

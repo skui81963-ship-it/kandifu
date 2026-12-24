@@ -195,6 +195,54 @@ await check("仓库里只有密文，解开后才看得到原文", async () => {
   assert.equal(got.body.log.messages[0].content, secretLine);
 });
 
+await check("撤回后只留记号，旧原文同步回来也不能恢复", async () => {
+  const box = env();
+  const secretLine = "这句撤回后不该再出现";
+  await call(box, "/api/chat/log", {
+    method: "POST",
+    body: { messages: [msg("mine-1", secretLine, 1000), msg("her-1", "我还在", 1100, { role: "assistant" })] },
+  });
+  const retracted = await call(box, "/api/chat/log", {
+    method: "POST",
+    body: {
+      messages: [
+        msg("mine-1", secretLine, 1000, { retracted: true, updatedAt: 4000, thumb: "data:image/jpeg;base64,abcd", hasImage: true }),
+        msg("her-1", "我还在", 1100, { role: "assistant" }),
+      ],
+    },
+  });
+  assert.equal(retracted.status, 200);
+  const mine = retracted.body.log.messages.find((item) => item.id === "mine-1");
+  assert.equal(mine.retracted, true);
+  assert.equal(mine.content, "");
+  assert.equal(mine.thumb, undefined);
+  assert.equal(mine.hasImage, undefined);
+  assert.equal(retracted.body.log.messages.find((item) => item.id === "her-1").content, "我还在");
+  const blob = storedText(box);
+  assert.equal(blob.includes(secretLine), false);
+  const opened = await openJson(blob, KEY);
+  assert.equal(opened.messages.find((item) => item.id === "mine-1").content, "");
+  const stale = await call(box, "/api/chat/log", {
+    method: "POST",
+    body: { messages: [msg("mine-1", secretLine, 1000, { updatedAt: 9000 })] },
+  });
+  const again = stale.body.log.messages.find((item) => item.id === "mine-1");
+  assert.equal(again.retracted, true);
+  assert.equal(again.content, "");
+  assert.equal(stale.body.log.messages.find((item) => item.id === "her-1").content, "我还在");
+});
+
+await check("助手的回复不能标成已撤回", async () => {
+  const merged = mergeLogs(
+    { messages: [msg("her-2", "原来的回复", 1000, { role: "assistant" })] },
+    { messages: [msg("her-2", "原来的回复", 1000, { role: "assistant", retracted: true, updatedAt: 5000 })] },
+    6000,
+  );
+  assert.equal(merged.messages.length, 1);
+  assert.equal(merged.messages[0].content, "原来的回复");
+  assert.equal(merged.messages[0].retracted, undefined);
+});
+
 await check("坏方法和坏 JSON 会被拒绝", async () => {
   const box = env();
   assert.equal((await call(box, "/api/chat/log", { method: "DELETE" })).status, 405);

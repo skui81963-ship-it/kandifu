@@ -53,6 +53,22 @@ const StudyStore = (() => {
     return Array.isArray(value) ? value : [];
   }
 
+  // 撤回过的用户消息：本机只留「已撤回」记号，原文和缩略图都清掉。
+  function wipeRetracted(message) {
+    if (!message || typeof message !== "object") return message;
+    if (message.role !== "user") {
+      if (message.retracted) delete message.retracted;
+      return message;
+    }
+    if (message.retracted !== true) return message;
+    message.content = "";
+    message.sources = [];
+    delete message.thumb;
+    delete message.hasImage;
+    delete message.sourceLabels;
+    return message;
+  }
+
   // 老数据没有这一项，或者被改坏了：回到 0.6；超出范围的夹到 0.2–1。
   function normalizeAlpha(value) {
     const n = Number(value);
@@ -78,7 +94,7 @@ const StudyStore = (() => {
       memories: asArray(data.memories),
       checkins: asArray(data.checkins),
       notes: asArray(data.notes),
-      messages: asArray(data.messages),
+      messages: asArray(data.messages).map(wipeRetracted),
       lastGreetingDate: typeof data.lastGreetingDate === "string" ? data.lastGreetingDate : "",
       chatTombs: asArray(data.chatTombs).filter((item) => item && typeof item.id === "string" && Number.isFinite(item.updatedAt)),
       chatClearedAt: Number.isFinite(data.chatClearedAt) ? data.chatClearedAt : 0,
@@ -102,10 +118,11 @@ const StudyStore = (() => {
     if (data && Array.isArray(data.messages)) {
       for (const message of data.messages) {
         if (message && !message.updatedAt) message.updatedAt = message.createdAt || Date.now();
+        wipeRetracted(message);
       }
     }
     localStorage.setItem(KEY, JSON.stringify(data));
   }
 
-  return { KEY, blank, normalize, load, save };
+  return { KEY, blank, normalize, load, save, wipeRetracted };
 })();

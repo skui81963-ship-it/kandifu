@@ -175,6 +175,17 @@ function persistLocal() {
   StudyStore.save(state);
 }
 
+function canRetract(message) {
+  return Boolean(message && message.role === "user" && message.retracted !== true && !message.pending);
+}
+
+function wipeRetractedLocal(message) {
+  if (StudyStore.wipeRetracted) return StudyStore.wipeRetracted(message);
+  return message;
+}
+
+let retractOpenId = "";
+
 function persist() {
   persistLocal();
   if (window.KandifuChatSync) KandifuChatSync.schedule();
@@ -637,12 +648,33 @@ function ensureGreeting() {
   persist();
 }
 
+function retractedNode(message) {
+  const wrap = document.createElement("article");
+  wrap.className = "msg " + (message.role === "user" ? "user" : "assistant") + " retracted";
+  wrap.dataset.id = message.id;
+  wrap.dataset.role = message.role === "user" ? "user" : "assistant";
+  const col = document.createElement("div");
+  col.className = "msg-col";
+  const bubble = document.createElement("div");
+  bubble.className = "bubble retracted";
+  bubble.textContent = "已撤回";
+  col.appendChild(bubble);
+  const time = document.createElement("div");
+  time.className = "time";
+  time.textContent = clock(message.createdAt);
+  col.appendChild(time);
+  wrap.appendChild(col);
+  return wrap;
+}
+
 function messageNode(message) {
+  if (message.retracted === true && message.role === "user") return retractedNode(message);
   if (message.kind === "agent" && message.agent) return agentNode(message);
   if (message.kind === "focus-note" && window.KandifuFocus) return window.KandifuFocus.noteNode(message);
   const wrap = document.createElement("article");
   wrap.className = "msg " + (message.role === "user" ? "user" : "assistant");
   wrap.dataset.id = message.id;
+  wrap.dataset.role = message.role === "user" ? "user" : "assistant";
   if (message.role !== "user") {
     const img = document.createElement("img");
     img.className = "avatar-sm";
@@ -678,6 +710,18 @@ function messageNode(message) {
     time.appendChild(via);
   }
   col.appendChild(time);
+  if (canRetract(message)) {
+    const retract = document.createElement("button");
+    retract.type = "button";
+    retract.className = "msg-retract";
+    retract.textContent = "撤回";
+    retract.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      retractOwnMessage(message.id);
+    });
+    col.appendChild(retract);
+  }
   if (message.sources && message.sources.length) {
     const list = document.createElement("div");
     list.className = "sources";
@@ -726,8 +770,31 @@ function renderChat() {
     box.appendChild(empty);
     return;
   }
-  for (const message of state.messages) box.appendChild(messageNode(message));
+  for (const message of state.messages) {
+    const node = messageNode(message);
+    if (canRetract(message) && retractOpenId === message.id) node.classList.add("show-retract");
+    box.appendChild(node);
+  }
   scrollMessages(true);
+}
+
+function retractOwnMessage(id) {
+  const message = state.messages.find((item) => item.id === id);
+  if (!canRetract(message)) return;
+  message.retracted = true;
+  message.updatedAt = Date.now();
+  wipeRetractedLocal(message);
+  retractOpenId = "";
+  persist();
+  renderChat();
+  syncPersonaQuietly(false);
+}
+
+function closeRetractMenu() {
+  if (!retractOpenId) return;
+  retractOpenId = "";
+  const open = document.querySelector("#messages .msg.show-retract");
+  if (open) open.classList.remove("show-retract");
 }
 
 function updateBubble(id) {
@@ -834,6 +901,7 @@ function historyFor(skipIds) {
         message.kind !== "error" &&
         message.kind !== "agent" &&
         message.kind !== "reminder-set" &&
+        message.retracted !== true &&
         !skipIds.includes(message.id) &&
         ((message.content || "").trim() || message.hasImage),
     )
@@ -1830,6 +1898,30 @@ function bind() {
     draft.style.height = Math.min(draft.scrollHeight, 120) + "px";
   });
 
+  document.getElementById("messages").addEventListener("click", (event) => {
+    const retractBtn = event.target.closest(".msg-retract");
+    if (retractBtn) {
+      event.preventDefault();
+      const wrap = retractBtn.closest(".msg");
+      if (wrap && wrap.dataset.id) retractOwnMessage(wrap.dataset.id);
+      return;
+    }
+    const wrap = event.target.closest(".msg");
+    if (!wrap || wrap.dataset.role !== "user" || wrap.classList.contains("retracted")) {
+      closeRetractMenu();
+      return;
+    }
+    const id = wrap.dataset.id;
+    const message = state.messages.find((item) => item.id === id);
+    if (!canRetract(message)) {
+      closeRetractMenu();
+      return;
+    }
+    retractOpenId = retractOpenId === id ? "" : id;
+    document.querySelectorAll("#messages .msg.show-retract").forEach((node) => node.classList.remove("show-retract"));
+    if (retractOpenId) wrap.classList.add("show-retract");
+  });
+
   document.getElementById("gear").addEventListener("click", () => {
     editing = null;
     showPage(currentPage === "settings" ? "chat" : "settings");
@@ -2067,7 +2159,7 @@ function personaPayload() {
   if (!card) return null;
   const ctx = buildContext("chat");
   const messages = state.messages
-    .filter((message) => message.kind !== "error" && message.kind !== "reminder-set" && message.kind !== "agent" && !message.pending && message.content.trim())
+    .filter((message) => message.kind !== "error" && message.kind !== "reminder-set" && message.kind !== "agent" && !message.pending && message.retracted !== true && message.content.trim())
     .slice(-12)
     .map((message) => ({ role: message.role, content: message.content }));
   return { card, memories: ctx.memories, notes: ctx.notes, messages };
@@ -2366,6 +2458,7 @@ async function bootCloud() {
       persistLocal,
       render: () => {
         renderChat();
+        syncPersonaQuietly(false);
       },
       accessCode,
       workerBase,

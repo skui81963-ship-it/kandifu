@@ -313,11 +313,23 @@
 
   function noteNode(message) {
     var wrap = document.createElement("article");
-    wrap.className = "msg focus-note";
+    wrap.className = "msg focus-note" + (message.retracted === true ? " retracted" : "");
     wrap.dataset.id = message.id;
+    wrap.dataset.role = "user";
     var p = document.createElement("p");
-    p.textContent = String(message.content || "").replace(/^（|）$/g, "") + " · " + clock(message.createdAt);
+    if (message.retracted === true) {
+      p.textContent = "已撤回 · " + clock(message.createdAt);
+    } else {
+      p.textContent = String(message.content || "").replace(/^（|）$/g, "") + " · " + clock(message.createdAt);
+    }
     wrap.appendChild(p);
+    if (message.retracted !== true) {
+      var retract = document.createElement("button");
+      retract.type = "button";
+      retract.className = "msg-retract";
+      retract.textContent = "撤回";
+      wrap.appendChild(retract);
+    }
     return wrap;
   }
 
