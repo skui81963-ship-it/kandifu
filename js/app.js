@@ -722,22 +722,8 @@ function messageNode(message) {
     });
     col.appendChild(retract);
   }
-  if (message.sources && message.sources.length) {
-    const list = document.createElement("div");
-    list.className = "sources";
-    const label = document.createElement("span");
-    label.textContent = "来源";
-    list.appendChild(label);
-    for (const src of message.sources) {
-      const link = document.createElement("a");
-      link.href = src;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      link.textContent = sourceLabel(src, message.sourceLabels);
-      list.appendChild(link);
-    }
-    col.appendChild(list);
-  }
+  // 聊天里不列出她参考过的网页。旧消息里存着的 sources 也不再画出来。
+  // 正文里她自己写的链接仍由 renderRich 显示。笔记页的来源不走这里。
   wrap.appendChild(col);
   return wrap;
 }
@@ -1026,11 +1012,21 @@ async function streamReply({ intent, toolResult, skipIds = [], image } = {}) {
     }
     const added = applySideEffects(parsed, citations);
     if (window.KandifuScene) {
+      let userText = "";
+      if (!toolResult) {
+        for (let i = history.length - 1; i >= 0; i -= 1) {
+          if (history[i] && history[i].role === "user") {
+            userText = String(history[i].content || "");
+            break;
+          }
+        }
+      }
       KandifuScene.afterReply({
         poses: parsed.poses,
         avatars: parsed.avatars,
         look: parsed.look,
         imageDataUrl: image || "",
+        userText,
       });
     }
     touchMessage(message);

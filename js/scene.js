@@ -3,6 +3,7 @@
 // 本机如果放了 dev-private/manifest.json（这个目录不进 git），测试就读它。
 // 否则读后端 /api/studio，手机和电脑共用 R2 里的那一份。
 // 不给图起名字。编号对不上，就显示目录里的平时那张。
+// 他明确让换一张时，这一轮就算没写编号，也要换成另一张。
 
 (function () {
   const POSE_KEY = "kandifu.poseId.v1";
@@ -630,10 +631,40 @@
     }
   }
 
-  function afterReply({ poses, avatars, look, imageDataUrl }) {
+  // 他明确让换表情，或说表情没变。普通闲聊不算。
+  function askedToChangePose(text) {
+    const said = String(text || "");
+    if (!said) return false;
+    if (/换.{0,8}(表情|立绘)/.test(said)) return true;
+    if (/(表情|立绘).{0,8}换/.test(said)) return true;
+    if (/(表情|立绘).{0,6}(没|没有|未).{0,2}(变|换)/.test(said)) return true;
+    if (/(没|没有|未).{0,2}(变|换).{0,6}(表情|立绘)/.test(said)) return true;
+    return false;
+  }
+
+  function otherPoseId(current) {
+    if (!pack || !pack.poses.length) return "";
+    if (pack.poses.length === 1) return pack.poses[0].id;
+    let index = pack.poses.findIndex((pose) => pose.id === current);
+    if (index < 0) index = pack.poses.findIndex((pose) => pose.id === pack.fallbackId);
+    if (index < 0) index = 0;
+    return pack.poses[(index + 1) % pack.poses.length].id;
+  }
+
+  function afterReply({ poses, avatars, look, imageDataUrl, userText }) {
     // 有编号就换那张；没写或对不上，回到平时那张。上一轮的画面不留下来。
-    if (poses && poses.length) applyPose(poses[poses.length - 1]);
-    else if (active()) applyPose(pack.fallbackId);
+    // 他明确让换一张时，没写编号、编号对不上、或仍是现在这张，都换成另一张。
+    if (active()) {
+      const asked = askedToChangePose(userText);
+      const wanted = poses && poses.length ? poses[poses.length - 1] : "";
+      const known = wanted && poseById(wanted) ? wanted : "";
+      const current = poseId || pack.fallbackId;
+      if (asked) {
+        if (known && known !== current) applyPose(known);
+        else applyPose(otherPoseId(current));
+      } else if (poses && poses.length) applyPose(wanted);
+      else applyPose(pack.fallbackId);
+    }
     if (avatars && avatars.length) {
       adoptAvatar(avatars[avatars.length - 1], imageDataUrl || "");
       if (typeof applyBuddy === "function") applyBuddy();
@@ -655,6 +686,7 @@
 
   window.KandifuScene = {
     takeMarkers,
+    askedToChangePose,
     active,
     catalogForPrompt,
     chatAvatarSrc,

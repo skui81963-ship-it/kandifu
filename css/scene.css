@@ -161,7 +161,8 @@
 }
 
 @media (max-width: 899px) {
-  /* 人物和背景分开。立绘从灵动岛下面铺到屏幕底，整张都在框里，不淡出。 */
+  /* 人物框仍从灵动岛下面铺到屏幕底，定稿的大小和位置不动。
+     房间背景单独铺到屏幕顶，盖住状态栏那条浅色。 */
   .app.scene-on[data-page="chat"] .scene-fit {
     display: block;
     position: absolute;
@@ -170,6 +171,7 @@
     right: 0;
     top: max(env(safe-area-inset-top, 0px), var(--scene-island, 0px));
     bottom: 0;
+    overflow: visible;
     background: var(--scene-fill, transparent);
   }
   .app.scene-on[data-page="chat"] .scene-layer {
@@ -181,6 +183,12 @@
     object-position: center bottom;
     filter: none;
     visibility: visible;
+  }
+  .app.scene-on[data-page="chat"] .scene-room {
+    top: calc(-1 * max(env(safe-area-inset-top, 0px), var(--scene-island, 0px)));
+    height: calc(100% + max(env(safe-area-inset-top, 0px), var(--scene-island, 0px)));
+    object-fit: cover;
+    object-position: center bottom;
   }
   .app.scene-on .scene-room { z-index: 1; }
   .app.scene-on .scene-chair { z-index: 2; }

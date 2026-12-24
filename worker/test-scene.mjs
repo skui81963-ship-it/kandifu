@@ -1,0 +1,191 @@
+// 立绘换图：不联网。用假页面跑 js/scene.js。
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const sceneSrc = fs.readFileSync(path.join(root, "js/scene.js"), "utf8");
+const appSrc = fs.readFileSync(path.join(root, "js/app.js"), "utf8");
+
+function makeEl(id) {
+  const el = {
+    id,
+    hidden: false,
+    src: "",
+    style: {},
+    dataset: {},
+    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+    addEventListener() {},
+    getBoundingClientRect() {
+      return { width: 393, height: 793, top: 59, left: 0, right: 393, bottom: 852 };
+    },
+  };
+  return el;
+}
+
+async function loadScene() {
+  const nodes = {
+    "scene-fit": makeEl("scene-fit"),
+    "scene-figure": makeEl("scene-figure"),
+    "scene-chair": makeEl("scene-chair"),
+    "scene-room": makeEl("scene-room"),
+    "scene-curtains": makeEl("scene-curtains"),
+    "scene-room-blur": makeEl("scene-room-blur"),
+    "diary-toggle": makeEl("diary-toggle"),
+    "diary-closed-img": makeEl("diary-closed-img"),
+    "diary-open-img": makeEl("diary-open-img"),
+    "diary-reader": makeEl("diary-reader"),
+    "diary-left": makeEl("diary-left"),
+    "diary-right": makeEl("diary-right"),
+    "diary-page-label": makeEl("diary-page-label"),
+    "diary-close": makeEl("diary-close"),
+    "diary-back": makeEl("diary-back"),
+    "diary-prev": makeEl("diary-prev"),
+    "diary-next": makeEl("diary-next"),
+  };
+  nodes["scene-fit"].hidden = true;
+  const app = makeEl("app");
+  app.dataset = {};
+  const store = new Map();
+  const manifest = {
+    fallbackId: "p0",
+    poses: [
+      { id: "p0", file: "p0.png" },
+      { id: "p1", file: "p1.png" },
+      { id: "p2", file: "p2.png" },
+    ],
+  };
+  const context = {
+    console,
+    URL,
+    Promise,
+    Map,
+    Set,
+    Math,
+    Number,
+    String,
+    Boolean,
+    Array,
+    JSON,
+    Date,
+    setTimeout,
+    clearTimeout,
+    location: { href: "http://127.0.0.1:5500/" },
+    localStorage: {
+      getItem(key) {
+        return store.has(key) ? store.get(key) : null;
+      },
+      setItem(key, value) {
+        store.set(key, String(value));
+      },
+    },
+    fetch: async (url) => {
+      if (String(url).includes("dev-private/manifest.json")) {
+        return { ok: true, json: async () => manifest };
+      }
+      return { ok: false };
+    },
+    Image: class {
+      set src(_) {}
+    },
+    matchMedia() {
+      return { matches: true };
+    },
+    addEventListener() {},
+    document: {
+      documentElement: { style: {} },
+      body: { style: {} },
+      getElementById(id) {
+        return nodes[id] || null;
+      },
+      querySelector(sel) {
+        if (sel === ".app") return app;
+        if (sel === 'meta[name="theme-color"]') return { content: "" };
+        if (sel === ".diary-sheet") return makeEl("sheet");
+        return null;
+      },
+      createElement() {
+        return {
+          width: 0,
+          height: 0,
+          getContext() {
+            return {
+              drawImage() {},
+              getImageData() {
+                return { data: [0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255] };
+              },
+            };
+          },
+        };
+      },
+      addEventListener() {},
+    },
+  };
+  context.window = context;
+  context.globalThis = context;
+  vm.createContext(context);
+  vm.runInContext(sceneSrc, context);
+  for (let i = 0; i < 50; i += 1) {
+    if (context.KandifuScene && context.KandifuScene.active()) break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.equal(context.KandifuScene.active(), true);
+  return { scene: context.KandifuScene, app };
+}
+
+function poseOf(scene) {
+  return scene.catalogForPrompt().currentId;
+}
+
+let failed = 0;
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log("  通过  " + name);
+  } catch (err) {
+    failed += 1;
+    console.error("  失败  " + name);
+    console.error(err);
+  }
+}
+
+await check("聊天界面不再画来源列表，笔记页仍保留", () => {
+  assert.equal(appSrc.includes('list.className = "sources"'), false);
+  assert.match(appSrc, /笔记页的来源不走这里/);
+  assert.match(appSrc, /<div class="sources"><span>来源<\/span>\$\{links\}<\/div>/);
+  assert.match(appSrc, /message\.sources = citations/);
+});
+
+await check("他让换表情、回复没带编号时，画面换成另一张", async () => {
+  const { scene } = await loadScene();
+  assert.equal(poseOf(scene), "p0");
+  scene.afterReply({ poses: [], userText: "试一下换一个表情，亲爱的" });
+  assert.notEqual(poseOf(scene), "p0");
+  const afterFirst = poseOf(scene);
+  scene.afterReply({ poses: [], userText: "表情没变亲爱的" });
+  assert.notEqual(poseOf(scene), afterFirst);
+});
+
+await check("普通回复没带编号时，仍回到平时那张", async () => {
+  const { scene } = await loadScene();
+  scene.afterReply({ poses: ["p2"], userText: "今天还好吗" });
+  assert.equal(poseOf(scene), "p2");
+  scene.afterReply({ poses: [], userText: "那就好" });
+  assert.equal(poseOf(scene), "p0");
+  scene.afterReply({ poses: ["没有"], userText: "嗯" });
+  assert.equal(poseOf(scene), "p0");
+});
+
+await check("她写了不同编号时，按她写的换", async () => {
+  const { scene } = await loadScene();
+  scene.afterReply({ poses: ["p2"], userText: "试一下换一个表情，亲爱的" });
+  assert.equal(poseOf(scene), "p2");
+});
+
+if (failed) {
+  console.error(failed + " 个失败");
+  process.exit(1);
+}
+console.log("立绘换图测试通过");
