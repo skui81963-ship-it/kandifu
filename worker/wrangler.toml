@@ -84,6 +84,7 @@ migrations_dir = "migrations"
 [triggers]
 crons = ["* * * * *"]
 
+# 聊天记录的跨设备副本也放在这个桶里，键名 chat/log.v1，内容用 PERSONA_KEY 加密。
 # 手机远程的文件回传：R2 文件仓库（先用 npx wrangler r2 bucket create kandifu-files 建好）。
 [[r2_buckets]]
 binding = "FILES"
