@@ -2246,7 +2246,7 @@ function receiveInbox(messages) {
       role: "assistant",
       content: item.text,
       createdAt: item.createdAt || Date.now(),
-      kind: item.kind === "reminder" ? "reminder" : "proactive",
+      kind: item.kind === "reminder" ? "reminder" : item.kind === "glance" ? "glance" : "proactive",
       sources: [],
     });
     added += 1;
