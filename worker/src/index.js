@@ -28,6 +28,7 @@ import {
 import { IMAGE_MARK, MAX_IMAGE_BODY, TOO_BIG_IMAGE, buildMockImageReply, pickLatestImage, withImage } from "../image.js";
 import { handleStudio, studioForPrompt } from "./studio.js";
 import { handleCard } from "./card.js";
+import { handleChatLog } from "./chatlog.js";
 
 // 允许哪些网页来调用后端：由 wrangler.toml 里的 ALLOWED_ORIGINS 决定（逗号隔开）。
 // 没写这个变量时，只允许自己电脑上的 5500 端口。
@@ -955,6 +956,8 @@ export default {
     if (studio) return studio;
     const card = await handleCard(request, env, url, origin, json);
     if (card) return card;
+    const chatLog = await handleChatLog(request, env, url, origin, json);
+    if (chatLog) return chatLog;
     const v2 = await handleV2(request, env, url, origin, json);
     if (v2) return v2;
     // 手机远程的文件回传：电脑上传（/bridge/jobs/<id>/files）、手机换链接（/api/agent/files/<id>/link）、下载（/files/<id>）。

@@ -24,6 +24,9 @@ const StudyStore = (() => {
       notes: [],
       messages: [],
       lastGreetingDate: "",
+      // 聊天同步用：删掉的消息留记号，清空时记下时间，免得另一台设备把旧记录送回来。
+      chatTombs: [],
+      chatClearedAt: 0,
       // 学习专注模式：active 是正在进行的那段；sessions 是记录（时长 + 收获）；awaiting 是刚结束、等他说收获。
       focus: { active: null, sessions: [], awaiting: null },
     };
@@ -77,6 +80,8 @@ const StudyStore = (() => {
       notes: asArray(data.notes),
       messages: asArray(data.messages),
       lastGreetingDate: typeof data.lastGreetingDate === "string" ? data.lastGreetingDate : "",
+      chatTombs: asArray(data.chatTombs).filter((item) => item && typeof item.id === "string" && Number.isFinite(item.updatedAt)),
+      chatClearedAt: Number.isFinite(data.chatClearedAt) ? data.chatClearedAt : 0,
       focus: normalizeFocus(data.focus),
     };
   }
@@ -94,6 +99,11 @@ const StudyStore = (() => {
   }
 
   function save(data) {
+    if (data && Array.isArray(data.messages)) {
+      for (const message of data.messages) {
+        if (message && !message.updatedAt) message.updatedAt = message.createdAt || Date.now();
+      }
+    }
     localStorage.setItem(KEY, JSON.stringify(data));
   }
 

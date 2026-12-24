@@ -16,6 +16,8 @@
   }
 
   function redraw(id, full) {
+    var message = agentMessage(id);
+    if (message) message.updatedAt = Date.now();
     persist();
     if (full) renderChat();
     else updateAgentCard(id);

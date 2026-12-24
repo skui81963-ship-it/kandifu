@@ -171,8 +171,13 @@ function visibleStreaming(raw) {
   return hideOpenAction(shown);
 }
 
-function persist() {
+function persistLocal() {
   StudyStore.save(state);
+}
+
+function persist() {
+  persistLocal();
+  if (window.KandifuChatSync) KandifuChatSync.schedule();
 }
 
 function workerBase() {
@@ -562,7 +567,16 @@ function scrollMessages(force) {
   if (force || nearBottom) box.scrollTop = box.scrollHeight;
 }
 
+function touchMessage(message) {
+  if (message) message.updatedAt = Date.now();
+}
+
 function pushMessage(message) {
+  if (message && !message.createdAt) message.createdAt = Date.now();
+  const last = state.messages[state.messages.length - 1];
+  // 同一毫秒里连着写下的两句，后一句时间加 1，免得同步后按编号排序把回复排到问句前面。
+  if (message && last && message.createdAt <= (last.createdAt || 0)) message.createdAt = (last.createdAt || 0) + 1;
+  if (message && !message.updatedAt) message.updatedAt = message.createdAt || Date.now();
   state.messages.push(message);
   if (state.messages.length > MESSAGE_LIMIT) {
     state.messages.splice(0, state.messages.length - MESSAGE_LIMIT);
@@ -593,16 +607,29 @@ function pickGreeting(hour) {
 }
 
 // 打开页面时按本地时间问一声。这是网页自己说的，不请求后端，所以不花钱。
+function greetingId(day = todayStr()) {
+  return "greeting-" + day;
+}
+
 function ensureGreeting() {
   const today = todayStr();
   if (state.lastGreetingDate === today) return;
   // 开了云端副本、又有角色卡时，早安由后端（她本人）来说，网页就不再自己打招呼，免得说两遍。
   if (KandifuCloud.cloudOn() && currentCard()) return;
+  // 另一台设备今天已经打过招呼：沿用同一条，不要再写一条新的。
+  if (state.messages.some((message) => message.id === greetingId(today) || (message.kind === "greeting" && todayStr(new Date(message.createdAt)) === today))) {
+    state.lastGreetingDate = today;
+    persist();
+    return;
+  }
+  const now = Date.now();
   pushMessage({
-    id: crypto.randomUUID(),
+    id: greetingId(today),
     role: "assistant",
     content: pickGreeting(new Date().getHours()),
-    createdAt: Date.now(),
+    createdAt: now,
+    // 清空会给旧问候留记号。新问候必须比清空更晚，否则合并时会被当成旧记录丢掉。
+    updatedAt: Math.max(now, (Number(state.chatClearedAt) || 0) + 1),
     kind: "greeting",
     sources: [],
   });
@@ -685,6 +712,7 @@ async function markWorkoutLogged(replyId, pending) {
   const message = state.messages.find((item) => item.id === replyId);
   if (!message || message.workoutLogged) return;
   message.workoutLogged = true;
+  touchMessage(message);
   persist();
 }
 
@@ -937,6 +965,7 @@ async function streamReply({ intent, toolResult, skipIds = [], image } = {}) {
         imageDataUrl: image || "",
       });
     }
+    touchMessage(message);
     persist();
     // 学习专注：她回复里的开始 / 结束 / 收获标记。
     if (window.KandifuFocus && parsed.focus.length) window.KandifuFocus.afterReply(parsed.focus);
@@ -960,6 +989,7 @@ async function streamReply({ intent, toolResult, skipIds = [], image } = {}) {
       : err.code === "access_code"
         ? err.message
         : `哎呀，线断了。${err.message}`;
+    touchMessage(message);
     persist();
     renderChat();
     setStatus(err.code === "access_code" ? "要口令" : "没连上");
@@ -1001,6 +1031,7 @@ async function answerAgent(id, accepted) {
   if (!accepted) {
     card.status = "declined";
     result = { status: "declined", note: "用户点了取消，没有执行。" };
+    touchMessage(message);
     persist();
     renderChat();
   } else {
@@ -1008,6 +1039,7 @@ async function answerAgent(id, accepted) {
     document.getElementById("send").disabled = true;
     card.status = "running";
     card.progress = card.kind === "ask" ? "正在把问题交给小助手…" : "正在让小助手做事…";
+    touchMessage(message);
     persist();
     renderChat();
     setStatus("小助手在干活");
@@ -1023,6 +1055,7 @@ async function answerAgent(id, accepted) {
     card.progress = result.status === "done" ? (card.kind === "ask" ? "小助手回答了" : "小助手做完了") : result.error || "没做成";
     card.files = (result.files && result.files.created) || [];
     if (card.kind === "ask") card.answer = String(result.answer || "").slice(0, 6000);
+    touchMessage(message);
     persist();
     renderChat();
     sending = false;
@@ -1462,7 +1495,10 @@ function rewriteTodayGreeting() {
     return;
   }
   const message = [...state.messages].reverse().find((item) => item.kind === "greeting");
-  if (message) message.content = pickGreeting(new Date().getHours());
+  if (message) {
+    message.content = pickGreeting(new Date().getHours());
+    touchMessage(message);
+  }
   persist();
   renderChat();
   applyBuddy();
@@ -1926,6 +1962,7 @@ function bind() {
     toast("设置已保存");
     refreshStatus();
     pullSharedCard();
+    pullSharedChat();
   });
 
   // 对话框透明度：拖的时候实时变，松手存起来。
@@ -1984,6 +2021,8 @@ function bind() {
       if (window.KandifuFocus) {
         window.KandifuFocus.sync();
       }
+      // 聊天也和云端那份合并，避免导入一份旧备份把另一台设备刚聊的盖掉。
+      if (window.KandifuChatSync) await KandifuChatSync.syncNow();
       renderAll();
       toast("备份已经导入");
       refreshStatus();
@@ -1993,15 +2032,24 @@ function bind() {
   });
 
   document.getElementById("clear-data").addEventListener("click", () => {
-    const ok = confirm("这会删掉这台浏览器里的聊天。角色卡和已经导出的文件不受影响。确定吗？");
+    const shared = Boolean(accessCode() && workerBase());
+    const ok = confirm(
+      shared
+        ? "这会清空手机和电脑上的同一份聊天。角色卡和已经导出的文件不受影响。确定吗？"
+        : "这会删掉这台浏览器里的聊天。角色卡和已经导出的文件不受影响。确定吗？",
+    );
     if (!ok) return;
     const oldFocus = state.focus;
+    const oldMessages = state.messages.slice();
+    const oldTombs = Array.isArray(state.chatTombs) ? state.chatTombs.slice() : [];
     state = StudyStore.blank();
+    state.chatTombs = oldTombs;
     // 专注记录留「已删除」记号并同步到云端，免得下次同步又从云端回来。
     if (oldFocus) {
       state.focus = oldFocus;
       if (window.KandifuFocus) window.KandifuFocus.clear();
     }
+    if (window.KandifuChatSync) KandifuChatSync.markCleared(oldMessages);
     persist();
     ensureGreeting();
     editing = null;
@@ -2088,6 +2136,7 @@ async function undoReminder(messageId) {
   }
   message.undone = true;
   message.content = message.content.replace("⏰ 已设提醒", "⏰ 已撤销提醒");
+  touchMessage(message);
   persist();
   renderChat();
   renderReminders();
@@ -2311,11 +2360,35 @@ function bindCloud() {
 
 async function bootCloud() {
   KandifuCloud.init({ base: workerBase, code: accessCode, onInbox: receiveInbox });
+  if (window.KandifuChatSync) {
+    KandifuChatSync.init({
+      getState: () => state,
+      persistLocal,
+      render: () => {
+        renderChat();
+      },
+      accessCode,
+      workerBase,
+      isBusy: () => sending,
+      api: (path, opts) => {
+        if (path === "/api/chat/log" && opts && opts.method === "POST") return KandifuCloud.syncChatLog(opts.body);
+        return KandifuCloud.fetchChatLog();
+      },
+    });
+  }
   if (!workerBase() || !accessCode()) return;
-  // 每次打开都告诉后端现在的时区。先读私有角色卡，再同步人设，免得用人设盖住别的设备刚改的卡。
+  // 每次打开都告诉后端现在的时区。先读私有角色卡和聊天，再同步人设，免得用人设盖住别的设备刚改的卡。
   KandifuCloud.savePrefs({}).catch(() => {});
   await pullSharedCard();
+  await pullSharedChat();
+  ensureGreeting();
+  renderChat();
   syncPersonaQuietly(false);
+}
+
+async function pullSharedChat() {
+  if (!window.KandifuChatSync || !workerBase() || !accessCode()) return;
+  await KandifuChatSync.syncNow();
 }
 
 function setCardSyncNote(text) {
@@ -2385,7 +2458,8 @@ function renderAll() {
 }
 
 function boot() {
-  ensureGreeting();
+  // 填了口令时，先等云端那份聊天回来再决定要不要本地打招呼，免得手机和电脑各说一遍。
+  if (!(workerBase() && accessCode())) ensureGreeting();
   bind();
   bindCloud();
   bootCloud();

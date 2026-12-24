@@ -1,4 +1,4 @@
-// 第二版：和后端的「云端」部分打交道——通知、提醒、收件箱、云端人设、主动消息的设置。
+// 第二版：和后端的「云端」部分打交道——通知、提醒、收件箱、云端人设、主动消息的设置、聊天记录同步。
 // 这里同样没有任何钥匙。访问口令只放在请求头里。
 
 const KandifuCloud = (() => {
@@ -219,6 +219,15 @@ const KandifuCloud = (() => {
     return api("/api/card", { method: "DELETE" });
   }
 
+  // 聊天记录的私有副本。后端合并后再送回整份，避免一边的旧记录盖掉另一边的新记录。
+  function syncChatLog(payload) {
+    return api("/api/chat/log", { method: "POST", body: payload });
+  }
+
+  function fetchChatLog() {
+    return api("/api/chat/log");
+  }
+
   // ---------- 提醒 ----------
   async function listReminders() {
     return (await api("/api/reminders")).reminders || [];
@@ -291,6 +300,8 @@ const KandifuCloud = (() => {
     fetchCard,
     saveCard,
     removeCard,
+    syncChatLog,
+    fetchChatLog,
     listReminders,
     addReminder,
     removeReminder,
