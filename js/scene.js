@@ -14,6 +14,8 @@
   let pendingInbox = "";
   let spread = 0;
   const inbox = new Map();
+  const warmQueue = [];
+  let warming = false;
 
   function $(id) {
     return document.getElementById(id);
@@ -63,14 +65,29 @@
     }
   }
 
+  const objectWait = new Map();
+
   async function asObjectUrl(url) {
     if (!url) return "";
     if (!url.startsWith("/api/")) return url;
-    const base = worker();
-    if (!base) return "";
-    const res = await fetch(base + url, { headers: headers() });
-    if (!res.ok) return "";
-    return URL.createObjectURL(await res.blob());
+    if (objectWait.has(url)) return objectWait.get(url);
+    const task = (async () => {
+      const base = worker();
+      if (!base) return "";
+      const res = await fetch(base + url, { headers: headers() });
+      if (!res.ok) return "";
+      return URL.createObjectURL(await res.blob());
+    })();
+    objectWait.set(url, task);
+    try {
+      const src = await task;
+      if (!src) objectWait.delete(url);
+      else objectWait.set(url, Promise.resolve(src));
+      return src;
+    } catch (err) {
+      objectWait.delete(url);
+      throw err;
+    }
   }
 
   function rememberLocalInbox() {
@@ -111,6 +128,24 @@
     return pose ? pose.src : "";
   }
 
+  function rememberPose(pose) {
+    if (!pose) return;
+    const chair = $("scene-chair");
+    if (chair) {
+      const x = Number(pose.chairX) || 0;
+      const y = Number(pose.chairY) || 0;
+      chair.style.transform = "translate(" + x + "%, " + y + "%)";
+    }
+    poseId = pose.id;
+    const app = document.querySelector(".app");
+    if (app) app.dataset.pose = poseId;
+    try {
+      localStorage.setItem(POSE_KEY, poseId);
+    } catch {
+      /* 记不住编号也不影响这一次显示 */
+    }
+  }
+
   function showFigure(url) {
     if (!active()) return;
     const img = $("scene-figure");
@@ -118,29 +153,56 @@
     const pose = pack.poses.find((item) => item.src === url);
     const resolved = new URL(url, location.href).href;
     if (img.src !== resolved) img.src = url;
-    const chair = $("scene-chair");
-    if (chair) {
-      const x = pose ? Number(pose.chairX) || 0 : 0;
-      const y = pose ? Number(pose.chairY) || 0 : 0;
-      chair.style.transform = "translate(" + x + "%, " + y + "%)";
+    if (pose) rememberPose(pose);
+    else {
+      const chair = $("scene-chair");
+      if (chair) chair.style.transform = "translate(0%, 0%)";
     }
-    if (pose) {
-      poseId = pose.id;
-      const app = document.querySelector(".app");
-      if (app) app.dataset.pose = poseId;
-      try {
-        localStorage.setItem(POSE_KEY, poseId);
-      } catch {
-        /* 记不住编号也不影响这一次显示 */
+  }
+
+  function dropPose(pose) {
+    if (!pack || !pose) return;
+    pack.poses = pack.poses.filter((item) => item !== pose);
+    if (!pack.poses.some((item) => item.id === pack.fallbackId)) {
+      pack.fallbackId = pack.poses[0] ? pack.poses[0].id : "";
+    }
+  }
+
+  async function fillPose(pose) {
+    if (!pose) return "";
+    if (pose.src) return pose.src;
+    if (pose.loading) return pose.loading;
+    pose.loading = (async () => {
+      const src = await asObjectUrl(pose.file);
+      pose.src = src || "";
+      pose.loading = null;
+      if (!src) {
+        const wasCurrent = poseId === pose.id;
+        dropPose(pose);
+        if (wasCurrent && pack && pack.poses.length) applyPose(pack.fallbackId);
+        return "";
       }
-    }
+      if (poseId === pose.id) showFigure(src);
+      return src;
+    })();
+    return pose.loading;
   }
 
   function applyPose(id) {
     if (!active()) return "";
     const pose = poseById(id) || poseById(pack.fallbackId) || pack.poses[0];
     if (!pose) return "";
-    showFigure(pose.src);
+    if (pose.src) {
+      showFigure(pose.src);
+      return pose.id;
+    }
+    // 图还在后台下。先记下要换的编号，到了再换画面，避免先闪回平时那张。
+    rememberPose(pose);
+    const queued = warmQueue.indexOf(pose);
+    if (queued >= 0) warmQueue.splice(queued, 1);
+    warmQueue.unshift(pose);
+    fillPose(pose).catch(() => {});
+    pumpWarm();
     return pose.id;
   }
 
@@ -189,8 +251,19 @@
     if (label) label.textContent = pages.length ? spread + 1 + " / " + spreads : "";
   }
 
-  function openDiary() {
-    if (!pack || !pack.diaryOpenUrl) return;
+  async function ensureDiaryOpen() {
+    if (!pack) return "";
+    if (pack.diaryOpenUrl) return pack.diaryOpenUrl;
+    if (!pack.diaryOpenFile) return "";
+    pack.diaryOpenUrl = await asObjectUrl(pack.diaryOpenFile);
+    const opened = $("diary-open-img");
+    if (opened && pack.diaryOpenUrl) opened.src = pack.diaryOpenUrl;
+    return pack.diaryOpenUrl;
+  }
+
+  async function openDiary() {
+    const url = await ensureDiaryOpen();
+    if (!url) return;
     spread = 0;
     renderDiary();
     const reader = $("diary-reader");
@@ -274,18 +347,31 @@
     applyPose(saved);
   }
 
+  function savedPoseId() {
+    try {
+      return localStorage.getItem(POSE_KEY) || "";
+    } catch {
+      return "";
+    }
+  }
+
+  function sceneFile(value, localBase) {
+    if (!value) return "";
+    const text = String(value);
+    return text.startsWith("/api/") ? text : localBase + text;
+  }
+
   async function hydrate(raw, localBase) {
     const poses = [];
     for (const item of Array.isArray(raw.poses) ? raw.poses : []) {
       if (!item || typeof item.id !== "string") continue;
       if (!/^[A-Za-z0-9_-]{1,40}$/.test(item.id) || item.id.startsWith("in_")) continue;
       const file = item.file ? localBase + item.file : item.url || "";
-      const src = await asObjectUrl(file);
-      if (!src) continue;
       poses.push({
         id: item.id,
         note: typeof item.note === "string" ? item.note.slice(0, 200) : "",
-        src,
+        src: "",
+        file,
         chairX: Number(item.chairX) || 0,
         chairY: Number(item.chairY) || 0,
       });
@@ -295,21 +381,77 @@
     let fallbackId = typeof raw.fallbackId === "string" ? raw.fallbackId : "";
     if (!poses.some((pose) => pose.id === fallbackId)) fallbackId = poses[0].id;
     const pages = Array.isArray(raw.pages) ? raw.pages.filter((page) => typeof page === "string").slice(0, 40) : [];
-    const roomFile = raw.room ? (String(raw.room).startsWith("/api/") ? raw.room : localBase + raw.room) : "";
-    const chairFile = raw.chair ? (String(raw.chair).startsWith("/api/") ? raw.chair : localBase + raw.chair) : "";
-    const curtainFile = raw.curtains ? (String(raw.curtains).startsWith("/api/") ? raw.curtains : localBase + raw.curtains) : "";
-    const closedFile = raw.diaryClosed ? (String(raw.diaryClosed).startsWith("/api/") ? raw.diaryClosed : localBase + raw.diaryClosed) : "";
-    const openFile = raw.diaryOpen ? (String(raw.diaryOpen).startsWith("/api/") ? raw.diaryOpen : localBase + raw.diaryOpen) : "";
-    return {
-      fallbackId,
-      poses,
-      pages,
-      roomUrl: await asObjectUrl(roomFile),
-      chairUrl: await asObjectUrl(chairFile),
-      curtainsUrl: await asObjectUrl(curtainFile),
-      diaryClosedUrl: await asObjectUrl(closedFile),
-      diaryOpenUrl: await asObjectUrl(openFile),
-    };
+    const roomFile = sceneFile(raw.room, localBase);
+    const chairFile = sceneFile(raw.chair, localBase);
+    const curtainFile = sceneFile(raw.curtains, localBase);
+    const closedFile = sceneFile(raw.diaryClosed, localBase);
+    const openFile = sceneFile(raw.diaryOpen, localBase);
+    const startId = poses.some((pose) => pose.id === savedPoseId()) ? savedPoseId() : fallbackId;
+    const startPose = poses.find((pose) => pose.id === startId) || poses[0];
+    const fallbackPose = poses.find((pose) => pose.id === fallbackId) || poses[0];
+    // 先只等当前要看见的立绘和房间、椅子、帘子、合上的日记。其余表情稍后再下。
+    const sceneReady = Promise.all([
+      asObjectUrl(roomFile),
+      asObjectUrl(chairFile),
+      asObjectUrl(curtainFile),
+      asObjectUrl(closedFile),
+    ]);
+    const attempted = new Set();
+    async function tryPose(pose) {
+      if (!pose) return "";
+      attempted.add(pose);
+      return fillPose(pose);
+    }
+    try {
+      await tryPose(startPose);
+      if (!startPose.src && fallbackPose !== startPose) await tryPose(fallbackPose);
+      if (!poses.some((pose) => pose.src)) {
+        for (const pose of poses) {
+          if (attempted.has(pose)) continue;
+          await tryPose(pose);
+          if (pose.src) break;
+        }
+      }
+      // 还没轮到下载的表情先留着，后台再取。已经试过但没有图的，跟从前一样拿掉。
+      const kept = poses.filter((pose) => pose.src || !attempted.has(pose));
+      const [roomUrl, chairUrl, curtainsUrl, diaryClosedUrl] = await sceneReady;
+      if (!kept.some((pose) => pose.src)) return null;
+      if (!kept.some((pose) => pose.id === fallbackId)) fallbackId = kept.find((pose) => pose.src).id;
+      return {
+        fallbackId,
+        poses: kept,
+        pages,
+        roomUrl,
+        chairUrl,
+        curtainsUrl,
+        diaryClosedUrl,
+        diaryOpenUrl: "",
+        diaryOpenFile: openFile,
+      };
+    } catch (err) {
+      await sceneReady.catch(() => {});
+      throw err;
+    }
+  }
+
+  async function pumpWarm() {
+    if (warming) return;
+    warming = true;
+    while (warmQueue.length) {
+      const pose = warmQueue.shift();
+      if (pose && !pose.src) await fillPose(pose).catch(() => {});
+    }
+    warming = false;
+    if (warmQueue.length) pumpWarm();
+  }
+
+  function warmRest() {
+    if (!pack) return;
+    for (const pose of pack.poses) {
+      if (!pose.src && !warmQueue.includes(pose)) warmQueue.push(pose);
+    }
+    pumpWarm();
+    ensureDiaryOpen().catch(() => {});
   }
 
   async function loadLocal() {
@@ -441,6 +583,7 @@
     if (!pack) return;
     mount();
     if (typeof applyBuddy === "function") applyBuddy();
+    warmRest();
   }
 
   window.KandifuScene = {
