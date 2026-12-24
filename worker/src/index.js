@@ -201,6 +201,8 @@ function sanitizeMessages(list) {
   const out = [];
   for (const message of list.slice(-20)) {
     if (!message || (message.role !== "user" && message.role !== "assistant")) continue;
+    // 撤回过的话不再进模型上下文。已经生成的回复仍按原文留下。
+    if (message.retracted === true) continue;
     let content = String(message.content || "").slice(0, 4000).trim();
     // 带图的发言：图本身只在最后一轮才真的发给 xAI（见 image.js），这里只留文字或占位。
     if (!content && message.image) content = IMAGE_MARK;

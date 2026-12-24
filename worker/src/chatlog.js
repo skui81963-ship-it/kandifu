@@ -89,6 +89,32 @@ function cleanThumb(value) {
   return text;
 }
 
+// 撤回只对用户自己的话生效。原文、缩略图都丢掉，只留下「已撤回」这个记号。
+export function wipeRetracted(message) {
+  if (!message || typeof message !== "object") return message;
+  if (message.role !== "user") {
+    if (message.retracted) delete message.retracted;
+    return message;
+  }
+  message.retracted = true;
+  message.content = "";
+  message.sources = [];
+  delete message.thumb;
+  delete message.hasImage;
+  delete message.sourceLabels;
+  delete message.agent;
+  delete message.via;
+  delete message.viaModel;
+  delete message.workoutLogged;
+  delete message.reminderId;
+  delete message.undone;
+  return message;
+}
+
+function isRetractedUser(message) {
+  return Boolean(message && message.role === "user" && message.retracted === true);
+}
+
 export function cleanMessage(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   if (input.pending) return null;
@@ -97,19 +123,24 @@ export function cleanMessage(input) {
   if (!id || !role) return null;
   const createdAt = num(input.createdAt) || num(input.updatedAt);
   if (!createdAt) return null;
-  const content = clip(input.content, MAX_CONTENT);
+  const retracted = input.retracted === true && role === "user";
+  const content = retracted ? "" : clip(input.content, MAX_CONTENT);
   const kind = typeof input.kind === "string" ? clip(input.kind, 40) : "";
-  const hasImage = input.hasImage === true;
-  if (!content.trim() && !hasImage && kind !== "agent") return null;
+  const hasImage = !retracted && input.hasImage === true;
+  if (!retracted && !content.trim() && !hasImage && kind !== "agent") return null;
   const message = {
     id,
     role,
     content,
     createdAt,
     updatedAt: num(input.updatedAt) || createdAt,
-    sources: cleanSources(input.sources),
+    sources: retracted ? [] : cleanSources(input.sources),
   };
   if (kind) message.kind = kind;
+  if (retracted) {
+    message.retracted = true;
+    return message;
+  }
   if (hasImage) message.hasImage = true;
   const thumb = cleanThumb(input.thumb);
   if (thumb) message.thumb = thumb;
@@ -140,6 +171,23 @@ function stamp(message) {
 function preferMessage(a, b) {
   if (!a) return b;
   if (!b) return a;
+  // 一边已经撤回：另一边就算拿着旧原文、或时间戳更晚，也不能把原文送回来。
+  if (isRetractedUser(a) || isRetractedUser(b)) {
+    const createdAt = Math.min(num(a.createdAt) || stamp(a), num(b.createdAt) || stamp(b));
+    const updatedAt = Math.max(stamp(a), stamp(b));
+    const kept = {
+      id: a.id || b.id,
+      role: "user",
+      content: "",
+      createdAt,
+      updatedAt,
+      sources: [],
+      retracted: true,
+    };
+    const kind = (isRetractedUser(a) && a.kind) || (isRetractedUser(b) && b.kind) || a.kind || b.kind;
+    if (kind) kept.kind = kind;
+    return kept;
+  }
   let winner = b;
   if (stamp(b) !== stamp(a)) winner = stamp(b) > stamp(a) ? b : a;
   else {

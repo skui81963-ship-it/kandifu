@@ -33,6 +33,13 @@ const KandifuChatSync = (() => {
       .map((message) => {
         const copy = { ...message };
         if (!copy.updatedAt) copy.updatedAt = copy.createdAt || Date.now();
+        if (copy.retracted === true && copy.role === "user") {
+          copy.content = "";
+          copy.sources = [];
+          delete copy.thumb;
+          delete copy.hasImage;
+          delete copy.sourceLabels;
+        }
         return copy;
       });
     return {
@@ -44,9 +51,17 @@ const KandifuChatSync = (() => {
   }
 
   function keepLocalThumb(remote, localById) {
-    if (!remote || remote.thumb || !remote.hasImage) return remote;
+    if (!remote) return remote;
+    if (remote.retracted === true && remote.role === "user") {
+      const wiped = { ...remote, content: "", sources: [] };
+      delete wiped.thumb;
+      delete wiped.hasImage;
+      delete wiped.sourceLabels;
+      return wiped;
+    }
+    if (remote.thumb || !remote.hasImage) return remote;
     const local = localById.get(remote.id);
-    if (local && local.thumb) return { ...remote, thumb: local.thumb };
+    if (local && local.thumb && local.retracted !== true) return { ...remote, thumb: local.thumb };
     return remote;
   }
 
@@ -62,7 +77,7 @@ const KandifuChatSync = (() => {
     }
     next.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
     const before = JSON.stringify({
-      ids: (state.messages || []).map((message) => [message.id, stamp(message), message.content, message.pending]),
+      ids: (state.messages || []).map((message) => [message.id, stamp(message), message.content, message.pending, Boolean(message.retracted)]),
       tombs: state.chatTombs || [],
       clearedAt: state.chatClearedAt || 0,
       greet: state.lastGreetingDate || "",
@@ -74,7 +89,7 @@ const KandifuChatSync = (() => {
       state.lastGreetingDate = log.lastGreetingDate;
     }
     const after = JSON.stringify({
-      ids: (state.messages || []).map((message) => [message.id, stamp(message), message.content, message.pending]),
+      ids: (state.messages || []).map((message) => [message.id, stamp(message), message.content, message.pending, Boolean(message.retracted)]),
       tombs: state.chatTombs || [],
       clearedAt: state.chatClearedAt || 0,
       greet: state.lastGreetingDate || "",

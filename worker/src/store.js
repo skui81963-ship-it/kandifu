@@ -24,7 +24,7 @@ export function personaFromPayload({ card, memories, notes, messages }) {
   if (!clean) return null;
   const recent = Array.isArray(messages)
     ? messages
-        .filter((m) => m && (m.role === "user" || m.role === "assistant") && String(m.content || "").trim())
+        .filter((m) => m && (m.role === "user" || m.role === "assistant") && m.retracted !== true && String(m.content || "").trim())
         .slice(-12)
         .map((m) => ({ role: m.role, content: clip(m.content, 200) }))
     : [];
