@@ -23,6 +23,8 @@
   cursor: pointer;
   pointer-events: auto;
 }
+/* 日记本先不画在聊天画面上。位置样式留着，以后想好放哪再去掉这一段。 */
+.diary-toggle { display: none !important; pointer-events: none; }
 .diary-toggle img {
   width: 100%;
   height: auto;

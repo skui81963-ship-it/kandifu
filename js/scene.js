@@ -499,10 +499,9 @@
     if (curtains && pack.curtainsUrl) curtains.src = pack.curtainsUrl;
     const book = $("diary-toggle");
     const closed = $("diary-closed-img");
-    if (book && closed && pack.diaryClosedUrl) {
-      closed.src = pack.diaryClosedUrl;
-      book.hidden = false;
-    }
+    if (closed && pack.diaryClosedUrl) closed.src = pack.diaryClosedUrl;
+    // 画面上先不放出日记本。按钮、翻页层和图片都留着，以后想好放哪再显示。
+    if (book) book.hidden = true;
     const opened = $("diary-open-img");
     if (opened && pack.diaryOpenUrl) opened.src = pack.diaryOpenUrl;
     sampleFloor(pack.roomUrl);

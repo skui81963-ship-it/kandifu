@@ -386,6 +386,16 @@ await check("app.js 还没定义口令时，仍能带上本机口令去取画面
   assert.equal(finished, true);
   assert.equal(seen.some((item) => item.url.includes("dev-private/manifest.json")), false);
   assert.equal(seen.some((item) => item.url.includes("/api/studio") && item.code === "test-code"), true);
+  assert.equal(nodes["diary-toggle"].hidden, true);
+  assert.equal(seen.some((item) => item.url.includes("/api/studio/file/scene/diary-closed")), true);
+  assert.equal(seen.some((item) => item.url.includes("/api/studio/file/scene/diary-open")), true);
+});
+
+await check("有日记图时画面上也不放出日记本，加载仍会去取这两张图", () => {
+  assert.match(sceneSrc, /if \(book\) book\.hidden = true;/);
+  assert.doesNotMatch(sceneSrc, /book\.hidden = false/);
+  assert.match(sceneSrc, /diaryClosedUrl: sceneSlots\[3\]\.url/);
+  assert.match(sceneSrc, /diaryOpenUrl: sceneSlots\[4\]\.url/);
 });
 
 if (failed) {
