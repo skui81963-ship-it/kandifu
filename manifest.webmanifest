@@ -1,6 +1,6 @@
 {
-  "name": "聊天",
-  "short_name": "聊天",
+  "name": "坎荻芙如是说",
+  "short_name": "坎荻芙如是说",
   "description": "一个空白的聊天页面。角色由你自己导入的角色卡决定。",
   "start_url": "./index.html",
   "scope": "./",
