@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { packGlanceTask, watchPlan, MAX_WATCH_FRAMES } from "../../worker/src/glance.js";
 import { performGlance } from "../glance.mjs";
-import { findWatchBrowser, looksLikeVideo, watchVideo } from "../glance-watch.mjs";
+import { extractSubtitles, findWatchBrowser, looksLikeVideo, shouldGrabFrames, watchVideo } from "../glance-watch.mjs";
 
 let failed = 0;
 async function check(name, fn) {
@@ -22,6 +22,52 @@ await check("能认出视频页，普通文章不当成视频", () => {
   assert.equal(looksLikeVideo({ url: "https://example.com/story", html: "<p>窗边的灯</p>" }), false);
   assert.equal(looksLikeVideo({ url: "https://example.com/story", html: "<video src='a.mp4'></video>" }), true);
   assert.equal(looksLikeVideo({ url: "https://www.youtube.com/watch?v=abc" }), true);
+});
+
+await check("先抽字幕；字幕够用且没问画面时不抽帧", async () => {
+  const html = `<html><body><track src="https://example.com/sub.vtt"></body></html>`;
+  const text = await extractSubtitles({
+    url: "https://example.com/watch?v=1",
+    html,
+    fetchImpl: async (url) => {
+      assert.equal(String(url), "https://example.com/sub.vtt");
+      return new Response("WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n今晚的灯还亮着，我们慢慢说完这段话，窗边还留着一点光。\n", { status: 200 });
+    },
+  });
+  assert.match(text, /今晚的灯还亮着/);
+  assert.equal(shouldGrabFrames({ query: "夜里的灯", subtitles: text }), false);
+  assert.equal(shouldGrabFrames({ query: "画面里有什么", subtitles: text }), true);
+  assert.equal(shouldGrabFrames({ query: "夜里的灯", subtitles: "" }), true);
+});
+
+await check("字幕够用时打开浏览器，但不截屏", async () => {
+  const spawned = [];
+  const html = `<a href="https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fwatch%3Fv%3D1&rut=1">灯</a>`;
+  const out = await performGlance(
+    packGlanceTask({ query: "夜里的灯", kind: "video", dose: { unit: "minutes", value: 3 }, watch: watchPlan({ unit: "minutes", value: 3 }) }),
+    {
+      platform: "win32",
+      spawnImpl(file, args) {
+        spawned.push({ file, args });
+        return { unref() {} };
+      },
+      fetchImpl: async (url) => {
+        const href = String(url);
+        if (href.includes("duckduckgo.com")) return new Response(html, { status: 200 });
+        if (href.includes("a.vtt")) {
+          return new Response("WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n今晚的灯还亮着，我们慢慢把这段话说完，窗边还留着一点光。\n", { status: 200 });
+        }
+        return new Response("<html><body><video></video><track src='https://example.com/a.vtt'><p>灯</p></body></html>", { status: 200 });
+      },
+    },
+  );
+  assert.equal(out.status, "done");
+  assert.equal(out.glance.watched, false);
+  assert.equal(out.glance.frames, 0);
+  assert.equal(out.glance.subtitles, true);
+  assert.match(out.glance.excerpt, /今晚的灯还亮着/);
+  assert.match(out.glance.limitation, /先抽取了字幕/);
+  assert.equal(spawned.length, 1);
 });
 
 await check("截屏张数不超过上限", () => {

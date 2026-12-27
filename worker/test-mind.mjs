@@ -16,7 +16,6 @@ import {
   memoryExpired,
   mildSummary,
   renderMindPrompt,
-  selectForRecall,
   stripActions,
   FIRST_DAY_IDEA,
 } from "./src/mind.js";
@@ -165,7 +164,7 @@ await check("细节会淡，动得大、第一次、常想起、核心就慢一�
   const promise = ball({ ...weak, id: "p", kind: "promise", details: "约定原文" });
   assert.equal(detailsFaded(weak, now), true);
   assert.equal(detailsFaded(strong, now), false);
-  assert.equal(memoryExpired(weak, now), true);
+  assert.equal(memoryExpired(weak, now), false);
   assert.equal(memoryExpired(strong, now), false);
   assert.equal(memoryExpired(promise, now), false);
   const prompt = renderMindPrompt({
@@ -189,15 +188,14 @@ await check("细节会淡，动得大、第一次、常想起、核心就慢一�
   assert.equal(weak.details, "原话还在");
 });
 
-await check("同样颜色的记忆，在对应心情高的时候更先被想起", () => {
+await check("按话题想起旧事，不再只按心情挑选", async () => {
+  const { selectByTopic } = await import("./src/layers.js");
   const now = Date.now();
-  const joy = ball({ id: "joy", colours: ["joy"], intensity: 5, createdAt: now });
-  const unease = ball({ id: "unease", colours: ["unease"], intensity: 5, createdAt: now });
+  const exam = ball({ id: "exam", gist: "他说明天要考试", title: "明天考试", details: "明天考试好紧张", intensity: 8, createdAt: now });
+  const food = ball({ id: "food", gist: "晚上吃了面", title: "晚上吃面", details: "一碗面", intensity: 8, createdAt: now });
   const happy = { ...freshMind(now).hormones, dopamine: 9, cortisol: 1 };
-  const picked = selectForRecall([unease, joy], happy, now, 1);
-  assert.equal(picked[0].id, "joy");
-  const worried = { ...freshMind(now).hormones, dopamine: 1, cortisol: 9 };
-  assert.equal(selectForRecall([joy, unease], worried, now, 1)[0].id, "unease");
+  const picked = selectByTopic([food, exam], "考试怎么办", happy, now, 1);
+  assert.equal(picked.recalled[0].id, "exam");
 });
 
 await check("第一天只给念头，不规定她必须说哪一句", () => {
@@ -230,7 +228,7 @@ await check("他看见的回复里没有动作括号，链接和程序标记还�
   assert.equal(streamed.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n"), stripActions(raw));
 });
 
-await check("普通的弱记忆会消失，核心和约定还在；淡掉的细节不进提示，库里的原文不动", async () => {
+await check("低价值记忆不主动出现，但不删除；核心和约定还在；淡掉的细节不进提示，库里的原文不动", async () => {
   const env = freshEnv();
   const now = localToUtc("2026-06-20", "12:00", TZ);
   const born = now - 10 * DAY;
@@ -238,7 +236,7 @@ await check("普通的弱记忆会消失，核心和约定还在；淡掉的细�
   const mind = freshMind(born, TZ);
   mind.hormonesAt = born;
   mind.memories = [
-    ball({ id: "weak", intensity: 1, createdAt: born, lastRecalledAt: born, details: "弱的原话" }),
+    ball({ id: "weak", intensity: 1, importance: 1, createdAt: born, lastRecalledAt: born, details: "弱的原话", gist: "一件小事" }),
     ball({ id: "core", kind: "core", intensity: 9, createdAt: born, lastRecalledAt: born, details: kept, gist: "那次很重要" }),
     ball({ id: "promise", kind: "promise", intensity: 2, createdAt: born, lastRecalledAt: born, details: "还没做到", gist: "说好再看一次" }),
   ];
@@ -248,7 +246,9 @@ await check("普通的弱记忆会消失，核心和约定还在；淡掉的细�
   assert.match(prepared.block, /那次很重要/);
   assert.match(prepared.block, /核心原话不能改/);
   const stored = await loadMind(env, now);
-  assert.equal(stored.memories.some((item) => item.id === "weak"), false);
+  assert.equal(stored.memories.some((item) => item.id === "weak"), true);
+  const weak = stored.memories.find((item) => item.id === "weak");
+  assert.equal(weak.details, "弱的原话");
   const core = stored.memories.find((item) => item.id === "core");
   assert.equal(core.details, kept);
   assert.equal(stored.memories.some((item) => item.id === "promise"), true);
@@ -345,7 +345,9 @@ await check("一夜只调用一次；亲密记忆只有温和摘要；和核心�
   assert.match(sent, /那晚很亲密，心动，感触分 9/);
   assert.match(sent, /温和，固定的性格/);
   const after = await loadMind(env, now);
-  assert.equal(after.memories.some((item) => item.id === "day"), false);
+  const day = after.memories.find((item) => item.id === "day");
+  assert.ok(day);
+  assert.equal(day.importance, 1);
   const core = after.memories.find((item) => item.id === "core");
   assert.ok(core);
   assert.equal(core.details, "原话乙不能改");

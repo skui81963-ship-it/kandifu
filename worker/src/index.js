@@ -10,7 +10,7 @@ import { pushReady } from "./push.js";
 import { runTick } from "./proactive.js";
 import { handleAgentJobs, cleanupAgentJobs, cleanSubdir } from "./agentjobs.js";
 import { handleAgentFiles, cleanupAgentFiles } from "./agentfiles.js";
-import { commitChatTurn, handleMind, prepareMindContext, runNightlyDream } from "./mindstore.js";
+import { commitChatTurn, handleMind, lookupForTurn, prepareMindContext, runNightlyDream } from "./mindstore.js";
 import { rememberHisStatus } from "./hisstatus.js";
 import { handleGlance, runGlance } from "./glancestore.js";
 import { cleanupGlanceFrames, handleGlanceFrames } from "./glanceframes.js";
@@ -105,9 +105,53 @@ export const GLANCE_TOOL = {
   },
 };
 
+export const RECALL_TOOL = {
+  type: "function",
+  name: "recall_memory",
+  description:
+    "主动翻旧事。低价值记忆平时不会主动出现，只有这样翻才能看到。可以按话题或记忆编号查找。不要每轮都调用。",
+  parameters: {
+    type: "object",
+    properties: {
+      query: { type: "string", description: "想找回的话题或事情" },
+      id: { type: "string", description: "记忆编号。知道编号时优先用这个。" },
+    },
+  },
+};
+
+export const ORIGINAL_TOOL = {
+  type: "function",
+  name: "read_original",
+  description: "按原文编号读当时的原话。原文只读，不能改写。有疑问时再翻，不要每轮都把全部原文要来。",
+  parameters: {
+    type: "object",
+    properties: {
+      sourceIds: {
+        type: "array",
+        items: { type: "string" },
+        description: "原文编号列表",
+      },
+    },
+    required: ["sourceIds"],
+  },
+};
+
 async function glanceOutput(env) {
   const text = await fitnessGlance(env);
   return text || "最近 7 天没有运动记录。不要编造数字。";
+}
+
+async function lookupOutput(env, lookup) {
+  let args = {};
+  try {
+    args = JSON.parse((lookup && lookup.arguments) || "{}");
+  } catch {
+    args = {};
+  }
+  if (lookup && lookup.name === "read_original") {
+    return lookupForTurn(env, { sourceIds: Array.isArray(args.sourceIds) ? args.sourceIds : [] });
+  }
+  return lookupForTurn(env, { query: String(args.query || ""), id: String(args.id || "") });
 }
 
 function parseDelegateArgs(raw) {
@@ -208,8 +252,14 @@ function safeDetail(text, key) {
 // 只留下用户和搭档的话。前端如果偷偷塞一条 system，这里丢掉。
 // 人设由「固定安全底线 + 用户自己的角色卡」组成，不由一条外来的 system 决定。
 function sanitizeMessages(list) {
-  if (!Array.isArray(list)) return [];
-  const out = [];
+  return sanitizeTurn(list).messages;
+}
+
+function sanitizeTurn(list) {
+  const messages = [];
+  const records = [];
+  if (!Array.isArray(list)) return { messages, records };
+  let index = 0;
   for (const message of list.slice(-20)) {
     if (!message || (message.role !== "user" && message.role !== "assistant")) continue;
     // 撤回过的话不再进模型上下文。已经生成的回复仍按原文留下。
@@ -218,9 +268,14 @@ function sanitizeMessages(list) {
     // 带图的发言：图本身只在最后一轮才真的发给 xAI（见 image.js），这里只留文字或占位。
     if (!content && message.image) content = IMAGE_MARK;
     if (!content) continue;
-    out.push({ role: message.role, content });
+    messages.push({ role: message.role, content });
+    const id = String(message.id || "").slice(0, 80);
+    const createdAt = Number(message.createdAt) || Date.now();
+    if (id) records.push({ id, role: message.role, content, createdAt, hasImage: Boolean(message.image) });
+    index += 1;
   }
-  return out;
+  void index;
+  return { messages, records };
 }
 
 function normalizeContext(value) {
@@ -401,7 +456,11 @@ function sseResponse(origin, run, mindCtx) {
         if (tail) send({ type: "delta", text: tail });
         if (mindCtx && mindCtx.env) {
           try {
-            await commitChatTurn(mindCtx.env, capture.raw, mindCtx.recallIds, Date.now());
+            await commitChatTurn(mindCtx.env, capture.raw, mindCtx.recallIds, Date.now(), {
+              messages: mindCtx.records || [],
+              sourceIds: mindCtx.sourceIds || [],
+              card: mindCtx.card || null,
+            });
           } catch (err) {
             console.log("mind", err && err.message);
           }
@@ -551,6 +610,12 @@ function rememberCall(item, flow) {
     flow.glance = { call_id: String(item.call_id) };
     return;
   }
+  if (item.name === "recall_memory" || item.name === "read_original") {
+    if (flow.lookup && flow.lookup.call_id === item.call_id && !item.arguments) return;
+    if (flow.lookup && flow.lookup.call_id !== item.call_id) return;
+    flow.lookup = { call_id: String(item.call_id), name: item.name, arguments: String(item.arguments || "") };
+    return;
+  }
   if (item.name !== "delegate_to_agent") return;
   // 流式时工具调用是一整块到的；如果先到的那次 arguments 还是空的，后面完整的会覆盖。
   if (flow.call && flow.call.call_id === item.call_id && !item.arguments) return;
@@ -581,7 +646,7 @@ async function readGrokCapture(upstream) {
   const events = [];
   const send = (event) => events.push(event);
   let citations = [];
-  const flow = { sentText: false, text: "", call: null, glance: null };
+  const flow = { sentText: false, text: "", call: null, glance: null, lookup: null };
   await readSseFrames(upstream, (frame) => handleFrame(frame, send, (next) => {
     citations = next;
   }, flow));
@@ -682,7 +747,7 @@ async function relayUpstream(upstream, send, model, cont) {
   const setCitations = (next) => {
     citations = next;
   };
-  const flow = { sentText: false, text: "", call: null, glance: null };
+  const flow = { sentText: false, text: "", call: null, glance: null, lookup: null };
   while (true) {
     const { value, done } = await reader.read();
     if (done) break;
@@ -723,7 +788,38 @@ async function relayUpstream(upstream, send, model, cont) {
       send({ type: "done", citations, provider: "grok", model });
       return;
     }
-    await relayUpstream(upstream2, send, model, { ...cont, input: nextInput, tools, allowGlance: false });
+    await relayUpstream(upstream2, send, model, { ...cont, input: nextInput, tools, allowGlance: false, allowLookup: true });
+    return;
+  }
+  if (cont && cont.allowLookup && flow.lookup && !flow.call) {
+    const output = await lookupOutput(cont.env, flow.lookup);
+    const preamble = flow.text.trim().slice(0, 2000);
+    const nextInput = [
+      ...cont.input,
+      ...(preamble ? [{ role: "assistant", content: preamble }] : []),
+      { type: "function_call", call_id: flow.lookup.call_id, name: flow.lookup.name, arguments: flow.lookup.arguments || "{}" },
+      { type: "function_call_output", call_id: flow.lookup.call_id, output },
+    ];
+    const tools = cont.tools.filter((tool) => tool.name !== "recall_memory" && tool.name !== "read_original");
+    let upstream2;
+    try {
+      upstream2 = await fetch("https://api.x.ai/v1/responses", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${cont.env.XAI_API_KEY}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ ...cont.bodyBase, tools, input: nextInput }),
+      });
+    } catch {
+      upstream2 = null;
+    }
+    if (!upstream2 || !upstream2.ok) {
+      if (!flow.sentText) throw new Error("这会儿没翻到旧事。");
+      send({ type: "done", citations, provider: "grok", model });
+      return;
+    }
+    await relayUpstream(upstream2, send, model, { ...cont, input: nextInput, tools, allowGlance: false, allowLookup: false });
     return;
   }
   if (flow.call) {
@@ -769,6 +865,8 @@ async function openLive(messages, context, env, origin, toolResult, image, mindC
       },
       DELEGATE_TOOL,
       GLANCE_TOOL,
+      RECALL_TOOL,
+      ORIGINAL_TOOL,
     ],
     input: [
       { role: "system", content: buildSystemPrompt(context) },
@@ -802,7 +900,7 @@ async function openLive(messages, context, env, origin, toolResult, image, mindC
     (send) =>
       force
         ? guardedGrokTurn(upstream, send, body.model, { env, input, tools: body.tools, bodyBase }, force)
-        : relayUpstream(upstream, send, body.model, { env, input, tools: body.tools, bodyBase, allowGlance: true }),
+        : relayUpstream(upstream, send, body.model, { env, input, tools: body.tools, bodyBase, allowGlance: true, allowLookup: true }),
     mindCtx,
   );
 }
@@ -839,6 +937,7 @@ async function relayGemini(upstream, send, env, cont) {
       toolResult: cont.toolResult,
       env,
       delegateTool: DELEGATE_TOOL,
+      extraTools: [RECALL_TOOL, ORIGINAL_TOOL],
       search: cont.search,
       safety: cont.safety,
     });
@@ -864,7 +963,58 @@ async function relayGemini(upstream, send, env, cont) {
       });
       return;
     }
-    await relayGemini(upstream2, send, env, { ...cont, allowGlance: false });
+    await relayGemini(upstream2, send, env, { ...cont, allowGlance: false, allowLookup: true });
+    return;
+  }
+  if (cont && cont.allowLookup && flow.lookup && !flow.call) {
+    const output = await lookupOutput(env, flow.lookup);
+    let args = {};
+    try {
+      args = JSON.parse(flow.lookup.arguments || "{}");
+    } catch {
+      args = {};
+    }
+    const contents = withFunctionResult(toGeminiContents(cont.messages, cont.image, cont.toolResult), {
+      id: flow.lookup.call_id,
+      name: flow.lookup.name,
+      args,
+      preamble: flow.text.trim().slice(0, 2000),
+      output,
+    });
+    const nextBody = buildGeminiBody({
+      system: cont.system,
+      messages: cont.messages,
+      image: cont.image,
+      toolResult: cont.toolResult,
+      env,
+      delegateTool: DELEGATE_TOOL,
+      glanceTool: GLANCE_TOOL,
+      search: cont.search,
+      safety: cont.safety,
+    });
+    nextBody.contents = contents;
+    let upstream2;
+    try {
+      upstream2 = await fetch(geminiUrl(env), {
+        method: "POST",
+        headers: { "x-goog-api-key": env.GEMINI_API_KEY, "Content-Type": "application/json" },
+        body: JSON.stringify(nextBody),
+      });
+    } catch {
+      upstream2 = null;
+    }
+    if (!upstream2 || !upstream2.ok) {
+      if (!flow.sentText) throw new Error("这会儿没翻到旧事。");
+      send({
+        type: "done",
+        citations: flow.citations,
+        citationLabels: flow.labels,
+        provider: "gemini",
+        model: flow.modelVersion || geminiModel(env),
+      });
+      return;
+    }
+    await relayGemini(upstream2, send, env, { ...cont, allowGlance: false, allowLookup: false });
     return;
   }
   // 被 Google 的过滤器拦了、或者回复是空的：说清楚，不要让网页显示一句空话。
@@ -984,7 +1134,17 @@ async function openGemini(request, messages, context, env, origin, toolResult, i
   const state = { search: env.GEMINI_SEARCH !== "off", safety: "off" };
   let last = null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const body = buildGeminiBody({ system, messages, image, toolResult, env, delegateTool: DELEGATE_TOOL, glanceTool: GLANCE_TOOL, ...state });
+    const body = buildGeminiBody({
+      system,
+      messages,
+      image,
+      toolResult,
+      env,
+      delegateTool: DELEGATE_TOOL,
+      glanceTool: GLANCE_TOOL,
+      extraTools: [RECALL_TOOL, ORIGINAL_TOOL],
+      ...state,
+    });
     let upstream;
     try {
       upstream = await fetch(geminiUrl(env), {
@@ -1017,6 +1177,7 @@ async function openGemini(request, messages, context, env, origin, toolResult, i
               )
             : relayGemini(upstream, send, env, {
                 allowGlance: true,
+                allowLookup: true,
                 system,
                 messages,
                 image,
@@ -1065,7 +1226,8 @@ async function handleChat(request, env, origin, ctx) {
   const picked = pickLatestImage(payload.messages);
   if (picked.error) return json({ error: picked.error.error }, picked.error.status, origin);
   const image = picked.image;
-  const messages = sanitizeMessages(payload.messages);
+  const turn = sanitizeTurn(payload.messages);
+  const messages = turn.messages;
   if (!messages.length) return json({ error: "你还没说话。" }, 400, origin);
   const context = normalizeContext(payload.context);
   // 角色卡里的头像不会进提示词。normalizeCard 会丢掉图片。
@@ -1089,9 +1251,16 @@ async function handleChat(request, env, origin, ctx) {
   }
   let mindCtx = null;
   try {
-    const prepared = await prepareMindContext(env, Date.now());
+    const lastUser = [...messages].reverse().find((message) => message.role === "user");
+    const prepared = await prepareMindContext(env, Date.now(), lastUser && lastUser.content);
     context.mindBlock = prepared.block;
-    mindCtx = { env, recallIds: prepared.recallIds };
+    mindCtx = {
+      env,
+      recallIds: prepared.recallIds,
+      records: turn.records,
+      sourceIds: turn.records.map((item) => item.id),
+      card: context.card,
+    };
   } catch (err) {
     console.log("mind", err && err.message);
   }

@@ -4,6 +4,7 @@
 // 口令检查在入口里，和别的 /api/* 一样。这里不写聊天原文，也不打日志。
 
 import { sealJson, openJson } from "./secure.js";
+import { appendArchive } from "./archive.js";
 
 export const CHAT_LOG_KEY = "chat/log.v1";
 export const MESSAGE_LIMIT = 200;
@@ -259,10 +260,12 @@ export function mergeLogs(aInput, bInput, now = Date.now()) {
   let messages = [...byId.values()]
     .filter((message) => visibleAfterClear(message, clearedAt))
     .sort((x, y) => x.createdAt - y.createdAt || x.id.localeCompare(y.id));
+  const keptAll = messages;
   if (messages.length > MESSAGE_LIMIT) messages = messages.slice(-MESSAGE_LIMIT);
   keptTombs.sort((x, y) => x.updatedAt - y.updatedAt);
   return {
     messages,
+    archiveMessages: keptAll,
     tombs: keptTombs.slice(-MAX_TOMBS),
     clearedAt,
     lastGreetingDate: laterDate(a.lastGreetingDate, b.lastGreetingDate),
@@ -311,13 +314,25 @@ export async function mergeAndWrite(env, incoming, now = Date.now()) {
   for (let attempt = 0; attempt < WRITE_TRIES; attempt += 1) {
     const stored = await readStored(env);
     const merged = mergeLogs(stored.log, payload, now);
-    const written = await writeLog(env, merged, stored.etag);
+    const visible = { ...merged };
+    const archiveMessages = visible.archiveMessages || visible.messages;
+    delete visible.archiveMessages;
+    const written = await writeLog(env, visible, stored.etag);
     if (written) {
-      if (stored.etag) return merged;
+      try {
+        await appendArchive(env, archiveMessages);
+      } catch {
+        /* 原文层写不上时，页面上的 200 条同步仍然成立 */
+      }
+      if (stored.etag) return visible;
       const again = await readStored(env);
       const missing = mergeLogs(again.log, payload, now);
       const sameIds = missing.messages.map((item) => item.id).join() === again.log.messages.map((item) => item.id).join();
-      if (sameIds && missing.clearedAt === again.log.clearedAt) return again.log.rev ? again.log : merged;
+      if (sameIds && missing.clearedAt === again.log.clearedAt) {
+        const kept = again.log.rev ? again.log : visible;
+        delete kept.archiveMessages;
+        return kept;
+      }
       payload = missing;
       continue;
     }

@@ -137,7 +137,7 @@ export function withFunctionResult(contents, { id, name, args, preamble, output 
 
 // search：要不要带 Google 搜索（免费档不提供联网搜索，见 openGemini 里的退路）。
 // safety："off"（默认，最松）或 "none"（退一步的老写法）。
-export function buildGeminiBody({ system, messages, image, toolResult, env, delegateTool, glanceTool, search = true, safety = "off", forceDelegate = false }) {
+export function buildGeminiBody({ system, messages, image, toolResult, env, delegateTool, glanceTool, extraTools, search = true, safety = "off", forceDelegate = false }) {
   const body = {
     systemInstruction: { parts: [{ text: system }] },
     contents: toGeminiContents(messages, image, toolResult),
@@ -147,6 +147,11 @@ export function buildGeminiBody({ system, messages, image, toolResult, env, dele
   if (search) body.tools.push({ googleSearch: {} });
   const declarations = [geminiFunctionDeclaration(delegateTool)];
   if (glanceTool && !forceDelegate) declarations.push(geminiFunctionDeclaration(glanceTool));
+  if (!forceDelegate) {
+    for (const tool of Array.isArray(extraTools) ? extraTools : []) {
+      if (tool && tool.name) declarations.push(geminiFunctionDeclaration(tool));
+    }
+  }
   body.tools.push({ functionDeclarations: declarations });
   // 官方文档（tool-combination）：内置搜索和自定义函数放在同一次请求里，必须打开这个开关。
   if (search) body.toolConfig = { includeServerSideToolInvocations: true };
@@ -301,6 +306,16 @@ export function handleGeminiFrame(frame, send, flow) {
       }
       continue;
     }
+    if (part.functionCall && (part.functionCall.name === "recall_memory" || part.functionCall.name === "read_original")) {
+      if (!flow.lookup) {
+        flow.lookup = {
+          call_id: String(part.functionCall.id || "gemini-lookup").slice(0, 200),
+          name: part.functionCall.name,
+          arguments: JSON.stringify(part.functionCall.args || {}),
+        };
+      }
+      continue;
+    }
     if (part.functionCall && part.functionCall.name === "delegate_to_agent") {
       // 一次只派一件活。
       if (!flow.call) {
@@ -331,7 +346,7 @@ export function handleGeminiFrame(frame, send, flow) {
 }
 
 export function newGeminiFlow(env) {
-  return { env, sentText: false, text: "", call: null, glance: null, citations: [], labels: [], finish: "", blockReason: "", modelVersion: "" };
+  return { env, sentText: false, text: "", call: null, glance: null, lookup: null, citations: [], labels: [], finish: "", blockReason: "", modelVersion: "" };
 }
 
 // 流读完以后：如果被拦了或是空的，说明白；否则正常收尾。

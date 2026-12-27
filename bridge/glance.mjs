@@ -179,12 +179,68 @@ export async function performGlance(
         looksLikeVideo: () => true,
         watchVideo: watchImpl,
         uploadFrames: async () => ({ uploaded: 0, error: "no-upload" }),
+        extractSubtitles: async () => "",
+        shouldGrabFrames: () => true,
       }
     : await loadWatch();
-  const wantsWatch =
+  const isVideo =
     Boolean(watchMod) &&
     found &&
     (typeof watchImpl === "function" || watchMod.looksLikeVideo({ url: target, html: pageHtml, kind: payload.kind || "" }));
+
+  let subtitles = "";
+  if (isVideo && watchMod.extractSubtitles) {
+    try {
+      subtitles = await watchMod.extractSubtitles({ url: target, html: pageHtml, fetchImpl });
+    } catch {
+      subtitles = "";
+    }
+  }
+  const grabFrames = !isVideo
+    ? false
+    : typeof watchMod.shouldGrabFrames === "function"
+      ? watchMod.shouldGrabFrames({ query, subtitles, kind: payload.kind || "" })
+      : true;
+  const wantsWatch = isVideo && grabFrames;
+
+  if (isVideo && subtitles && !grabFrames) {
+    const plan = browserLaunchPlan(target, platform);
+    let opened = false;
+    let openError = "";
+    if (!plan.ok || typeof spawnImpl !== "function") {
+      openError = plan.reason || "打不开";
+    } else {
+      try {
+        const child = spawnImpl(plan.file, plan.args, plan.options);
+        if (child && typeof child.unref === "function") child.unref();
+        opened = true;
+      } catch (err) {
+        openError = String((err && err.message) || err).slice(0, 180);
+      }
+    }
+    const excerpt = opened ? String(subtitles).slice(0, doseChars(payload.dose)) : "";
+    return outcome(
+      opened ? "done" : "failed",
+      {
+        opened,
+        openError,
+        excerpt,
+        query,
+        url: opened ? target : "",
+        found,
+        dose: payload.dose || null,
+        watch,
+        frames: 0,
+        watched: false,
+        subtitles: opened,
+        readOn: "computer",
+        limitation: opened
+          ? "先抽取了字幕。字幕已经够看，这一次没有抽帧看画面。浏览器已在这台 Windows 电脑上打开。"
+          : "浏览器没有打开，所以不把字幕当成她看到的。",
+      },
+      opened ? "" : openError || "浏览器没有打开。",
+    );
+  }
 
   if (wantsWatch) {
     let watched;
@@ -262,10 +318,12 @@ export async function performGlance(
   }
   let excerpt = "";
   if (opened && found) {
-    excerpt = htmlToText(pageHtml).slice(0, doseChars(payload.dose));
+    excerpt = (subtitles || htmlToText(pageHtml)).slice(0, doseChars(payload.dose));
   }
   const limitation = opened
-    ? "浏览器已在这台 Windows 电脑上打开。读回来的是这台电脑直接请求页面得到的文字，不是把视频播完，也不是把漫画逐页看完。"
+    ? subtitles
+      ? "先抽取了字幕。这一次没有截到可用画面，送回的是字幕。浏览器已在这台 Windows 电脑上打开。"
+      : "浏览器已在这台 Windows 电脑上打开。读回来的是这台电脑直接请求页面得到的文字，不是把视频播完，也不是把漫画逐页看完。"
     : "浏览器没有打开，所以不把页面文字当成她看到的内容。";
   return outcome(
     opened ? "done" : "failed",
