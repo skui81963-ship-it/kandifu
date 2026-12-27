@@ -285,7 +285,7 @@ export function feelingMessages({ card, hormones, excerpt, dose }) {
     "",
     doseLine(dose),
     "",
-    "【这台电脑读回来的文字】下面不是全部，也不是把影像播完或把画页翻完。",
+    "【这台电脑读回来的文字】下面不是全部，也不是把影像播完或把画页翻完。看视频时如果先抽到了字幕，这里就是字幕，不一定截了画面。",
     clip(excerpt, 3500) || "（没有读到文字）",
   ];
   return [

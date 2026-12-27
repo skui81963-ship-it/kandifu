@@ -109,6 +109,8 @@ export function freshMind(now, tz = "Asia/Shanghai") {
     dreamStatus: "",
     dreamNote: "",
     memories: [],
+    cognitions: [],
+    rules: [],
   };
 }
 
@@ -168,35 +170,22 @@ export function detailsFaded(ball, now) {
   return since >= detailLifetimeMs(ball);
 }
 
-// 普通的、没怎么动过的记忆整颗消失，免得越积越多。核心和约定留下。
+// 低价值记忆不再按时间删掉。细节仍会淡，库里的原文和记忆球都留着。
+// 核心记忆和约定继续留下。now 留着是为了旧的调用方式不用改。
 export function memoryLifetimeMs(ball) {
   if (!ball || ball.kind === "core" || ball.kind === "promise") return Infinity;
-  const intensity = clampHormone(ball.intensity);
-  let days = 2 + (intensity / 10) * 58;
-  if (ball.firstTime) days *= 1.5;
-  const recalls = Math.min(30, Math.max(0, Number(ball.recallCount) || 0));
-  days *= 1 + recalls * 0.1;
-  return days * DAY;
+  return Infinity;
 }
 
 export function memoryExpired(ball, now) {
-  if (!ball || ball.kind === "core" || ball.kind === "promise") return false;
-  const since = now - (ball.lastRecalledAt || ball.createdAt || now);
-  return since >= memoryLifetimeMs(ball);
+  void ball;
+  void now;
+  return false;
 }
 
 export function pruneMemories(memories, now) {
-  const living = (Array.isArray(memories) ? memories : []).filter((ball) => !memoryExpired(ball, now));
-  const kept = [];
-  const ordinary = [];
-  for (const ball of living) {
-    if (ball.kind === "core" || ball.kind === "promise") kept.push(ball);
-    else ordinary.push(ball);
-  }
-  const left = (ball) => memoryLifetimeMs(ball) - (now - (ball.lastRecalledAt || ball.createdAt || now));
-  ordinary.sort((a, b) => left(b) - left(a));
-  const room = Math.max(0, 80 - kept.length);
-  return kept.concat(ordinary.slice(0, room));
+  void now;
+  return Array.isArray(memories) ? memories.filter(Boolean) : [];
 }
 
 export function recallScore(ball, hormones, now) {
@@ -215,7 +204,7 @@ export function recallScore(ball, hormones, now) {
   return score;
 }
 
-// 心情里偏高的那一色，同样颜色的记忆更靠前。另外留出核心和约定的位置。
+// 旧的按心情挑选还留着，给对照用。真正开口前走按话题挑选。
 export function selectForRecall(memories, hormones, now, limit = 4) {
   const living = (Array.isArray(memories) ? memories : []).filter((ball) => !memoryExpired(ball, now));
   const ranked = [...living].sort(
@@ -232,14 +221,19 @@ function formatNum(value) {
 }
 
 function formatRecall(ball, now) {
-  const head = `- ${ball.gist}（感受：${ball.feeling || "说不上来"}）`;
+  const title = ball.title || ball.gist;
+  const source = Array.isArray(ball.sourceIds) && ball.sourceIds.length ? " 原文编号：" + ball.sourceIds.join(",") : "";
+  if (ball.titleOnly) {
+    return `- 〔标题〕${title}${source}`;
+  }
+  const head = `- ${ball.gist}（感受：${ball.feeling || "说不上来"}）${source}`;
   if (detailsFaded(ball, now)) {
-    return head + "\n  细节已经淡了。不要补上这里没写的原话。可以顺着感受去想，允许记错。";
+    return head + "\n  细节已经淡了。不要补上这里没写的原话。可以顺着感受去想，允许记错。要核对时按原文编号去翻。";
   }
   return head + "\n  细节仍在：" + (ball.details || "");
 }
 
-export function renderMindPrompt({ hormones, impression, recalled, firstDay, now }) {
+export function renderMindPrompt({ hormones, impression, recalled, titles, firstDay, now, cognitions, rules }) {
   const lines = ["【她现在的心情】数字大约从 0 到 10。让语气跟着走，不要向他报出数字，也不要解释这套状态。"];
   for (const key of HORMONE_KEYS) lines.push(`${HORMONE_LABEL[key]} ${formatNum(hormones && hormones[key])}`);
   if (impression) lines.push("", "【此刻对他的印象】这是会变的那一层，不是性格本身：" + impression);
@@ -249,10 +243,17 @@ export function renderMindPrompt({ hormones, impression, recalled, firstDay, now
       "【起点】她还没有记忆。不要背固定的开场白，也不要把下面这句原样当成台词。只带着这个念头，用你自己的话开口：" + FIRST_DAY_IDEA,
     );
   }
-  lines.push("", "【此刻想起的事】");
+  if (typeof cognitions === "string" && cognitions) lines.push("", cognitions);
+  if (typeof rules === "string" && rules) lines.push("", rules);
+  lines.push("", "【此刻想起的事】按这一轮的话题找回，不是只按心情挑选。低价值的事不会主动出现，要核对时自己去翻。");
   const list = Array.isArray(recalled) ? recalled : [];
   if (!list.length) lines.push("（没有想起来的事）");
   else for (const ball of list) lines.push(formatRecall(ball, now));
+  const medium = Array.isArray(titles) ? titles : [];
+  if (medium.length) {
+    lines.push("", "【可以选读的标题】这些是中价值的事，这里只给标题。要看内容就按编号去翻。");
+    for (const ball of medium) lines.push(`- 〔标题〕${ball.title || ball.gist}（编号：${ball.id}）`);
+  }
   return lines.join("\n");
 }
 
@@ -286,6 +287,9 @@ export function parseBalls(text, now, existing) {
         kind: data.kind === "core" || data.kind === "promise" ? data.kind : "ordinary",
         intimate: data.intimate === true,
         mild: clip(data.mild, 80),
+        title: clip(data.title, 40),
+        sourceIds: Array.isArray(data.sourceIds) ? data.sourceIds.map((id) => String(id)).slice(0, 8) : [],
+        importance: Number.isFinite(Number(data.importance)) ? Math.max(0, Math.min(10, Math.round(Number(data.importance)))) : undefined,
         order,
       });
     }
@@ -327,6 +331,9 @@ export function dreamView(ball) {
     intensity: clampHormone(ball.intensity),
     kind: ball.kind || "ordinary",
     firstTime: ball.firstTime === true,
+    title: clip(ball.title, 40),
+    sourceIds: Array.isArray(ball.sourceIds) ? ball.sourceIds.slice(0, 8) : [],
+    importance: ball.importance,
   };
 }
 
@@ -350,16 +357,21 @@ export function parseDream(text) {
   const raw = String(text || "").trim();
   const start = raw.indexOf("{");
   const end = raw.lastIndexOf("}");
-  if (start === -1 || end <= start) return { impression: "", drop: [], recolour: [] };
+  const empty = { impression: "", drop: [], recolour: [], titles: [], rescore: [], cognitions: [], rules: [] };
+  if (start === -1 || end <= start) return empty;
   try {
     const data = JSON.parse(raw.slice(start, end + 1));
     return {
       impression: typeof data.impression === "string" ? data.impression : "",
       drop: Array.isArray(data.drop) ? data.drop.map((id) => String(id)) : [],
       recolour: Array.isArray(data.recolour) ? data.recolour.filter((item) => item && typeof item === "object") : [],
+      titles: Array.isArray(data.titles) ? data.titles.filter((item) => item && typeof item === "object") : [],
+      rescore: Array.isArray(data.rescore) ? data.rescore.filter((item) => item && typeof item === "object") : [],
+      cognitions: Array.isArray(data.cognitions) ? data.cognitions.filter((item) => item && typeof item === "object") : [],
+      rules: Array.isArray(data.rules) ? data.rules.filter((item) => item && typeof item === "object") : [],
     };
   } catch {
-    return { impression: "", drop: [], recolour: [] };
+    return empty;
   }
 }
 
@@ -368,6 +380,8 @@ export function applyDream(mind, proposed, card) {
     ...mind,
     hormones: { ...(mind.hormones || {}) },
     memories: (mind.memories || []).map((ball) => ({ ...ball, colours: [...(ball.colours || [])] })),
+    cognitions: Array.isArray(mind.cognitions) ? mind.cognitions.map((item) => ({ ...item })) : [],
+    rules: Array.isArray(mind.rules) ? mind.rules.map((item) => ({ ...item })) : [],
     impressionKept: true,
   };
   const change = proposed || {};
@@ -378,21 +392,35 @@ export function applyDream(mind, proposed, card) {
       next.impressionKept = false;
     }
   }
+  // 夜里整理可以把普通记忆降成低价值，但不能删掉。核心和约定连降权也不做。
   const drop = new Set(change.drop || []);
-  next.memories = next.memories.filter((ball) => {
-    if (ball.kind === "core" || ball.kind === "promise") return true;
-    return !drop.has(ball.id);
-  });
+  for (const ball of next.memories) {
+    if (!drop.has(ball.id)) continue;
+    if (ball.kind === "core" || ball.kind === "promise") continue;
+    ball.importance = 1;
+    ball.band = "low";
+  }
   for (const item of change.recolour || []) {
     const ball = next.memories.find((one) => one.id === String(item.id || ""));
     if (!ball) continue;
     if (item.feeling && !tooGraphic(item.feeling)) ball.feeling = clip(item.feeling, 200);
     if (Array.isArray(item.colours)) ball.colours = cleanColours(item.colours);
   }
+  for (const item of change.titles || []) {
+    const ball = next.memories.find((one) => one.id === String(item.id || ""));
+    if (!ball || !item.title || tooGraphic(item.title)) continue;
+    ball.title = clip(item.title, 40);
+  }
+  for (const item of change.rescore || []) {
+    const ball = next.memories.find((one) => one.id === String(item.id || ""));
+    if (!ball || ball.kind === "core" || ball.kind === "promise") continue;
+    if (!Number.isFinite(Number(item.importance))) continue;
+    ball.importance = Math.max(0, Math.min(10, Math.round(Number(item.importance))));
+  }
   return next;
 }
 
-export function dreamMessages({ card, impression, hormones, memories }) {
+export function dreamMessages({ card, impression, hormones, memories, sources, cognitions, rules }) {
   const core = card
     ? [
         "名字：" + clip(card.name, 40),
@@ -408,17 +436,46 @@ export function dreamMessages({ card, impression, hormones, memories }) {
       content: [
         "你在夜里替她整理这一天。只写笔记，不写对他说的话。",
         "核心人设只能读，不能改。不要输出名字、性格、说话方式的修改。",
-        "你只能提议三件事：对他的印象（一小段，写他，不改她的性格）、哪些普通记忆可以放下（id 列表）、哪些记忆的感受和颜色要改。",
-        "核心记忆（core）和约定（promise）不能删。",
+        "先读下面给出的对应原文，再整理。原文只读，不要改写原文。",
+        "你可以提议：对他的印象（一小段，写他，不改她的性格）、哪些普通记忆降成低价值（id 列表，不要删除）、哪些记忆的感受和颜色要改、标题、重要程度、认知、她给自己补的约束。",
+        "核心记忆（core）和约定（promise）不能删，也不能降成低价值。",
+        "认知必须带 sourceIds，而且这些编号必须出现在给出的原文里。没有来源的认知不要写。",
+        "她给自己补的约束也不能改人格底色、基本安全规则或用户定下的边界。不要编写她能做或不能做的清单。",
         "亲密的记忆只给你一句温和摘要。笔记里不要写具体的亲密行为，不要扩写。",
-        "只输出一个 JSON 对象，键只有 impression、drop、recolour。",
+        "只输出一个 JSON 对象，键只有 impression、drop、recolour、titles、rescore、cognitions、rules。",
         'recolour 的每一项是 {"id":"...","feeling":"...","colours":["sweet"]}。',
+        'titles 的每一项是 {"id":"...","title":"说清是什么事"}。',
+        'rescore 的每一项是 {"id":"...","importance":0到10}。',
+        'cognitions 的每一项是 {"idea":"...","why":"...","eventSummary":"...","sourceIds":["原文编号"]}。',
+        'rules 的每一项是 {"text":"...","sourceIds":["原文编号"]}。',
         "colours 只能是 joy close unease calm sleepy desire sweet anger sad。",
+        "标题、分类、打分是重复的整理活，按上面的格式写完即可。",
       ].join("\n"),
     },
     {
       role: "user",
-      content: `【固定的核心人设】\n${core}\n\n【现在对他的印象】\n${impression || "（还没有）"}\n\n【心情数字】\n${JSON.stringify(hormones || {})}\n\n【记忆】\n${JSON.stringify(memories || [])}`,
+      content: [
+        "【固定的核心人设】",
+        core,
+        "",
+        "【现在对他的印象】",
+        impression || "（还没有）",
+        "",
+        "【心情数字】",
+        JSON.stringify(hormones || {}),
+        "",
+        "【记忆】",
+        JSON.stringify(memories || []),
+        "",
+        "【对应原文】只读。",
+        sources || "（这一夜没有对上原文）",
+        "",
+        "【现在的认知】",
+        JSON.stringify(cognitions || []),
+        "",
+        "【现在她给自己补的约束】",
+        JSON.stringify(rules || []),
+      ].join("\n"),
     },
   ];
 }
@@ -468,7 +525,7 @@ export function drainVisible(text) {
         return hold(from);
       }
       const tag = source.slice(from, end + 2);
-      if (!/^\[\[(ball|hormones):/.test(tag)) out += tag;
+      if (!/^\[\[(ball|hormones|cognition|rule):/.test(tag)) out += tag;
       i = end + 2;
       continue;
     }

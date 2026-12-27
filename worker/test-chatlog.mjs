@@ -243,6 +243,17 @@ await check("助手的回复不能标成已撤回", async () => {
   assert.equal(merged.messages[0].retracted, undefined);
 });
 
+await check("超过 200 条时页面记录截断，密文里仍没有原文层以外的新明文", async () => {
+  const box = env();
+  const messages = [];
+  for (let i = 0; i < 203; i += 1) messages.push(msg("k" + i, "句子" + i, 1000 + i));
+  const posted = await call(box, "/api/chat/log", { method: "POST", body: { messages } });
+  assert.equal(posted.status, 200);
+  assert.equal(posted.body.log.messages.length, 200);
+  const blob = storedText(box);
+  assert.equal(blob.includes("句子0"), false);
+});
+
 await check("坏方法和坏 JSON 会被拒绝", async () => {
   const box = env();
   assert.equal((await call(box, "/api/chat/log", { method: "DELETE" })).status, 405);

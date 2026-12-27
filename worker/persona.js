@@ -21,11 +21,17 @@ const DEFAULT_ASSISTANT = `你是一位中立、温和的对话对象。
 const MARKERS = `【只写给程序看的标记】
 需要保存时，把标记放在回复的最后，每条单独一行。页面会把这些行藏起来，不要在正文里解释标记本身。
 记住一件让她有感触的事，用记忆球（这一行他看不见）：
-[[ball:{"gist":"一句话梗概","feeling":"当时的感受","details":"他的原话和先后","colours":["joy"],"intensity":6,"first":false,"kind":"ordinary","intimate":false,"mild":""}]]
+[[ball:{"gist":"一句话梗概","title":"说清是什么事","feeling":"当时的感受","details":"他的原话和先后","colours":["joy"],"intensity":6,"importance":6,"first":false,"kind":"ordinary","intimate":false,"mild":"","sourceIds":[]}]]
 colours 只能是 joy close unease calm sleepy desire sweet anger sad，可以多个。
-intensity 是 0 到 10，这件事让她有多触动。kind 是 ordinary（普通）、core（核心记忆）或 promise（还没做完的约定）。
+intensity 是 0 到 10，这件事让她有多触动。importance 是 0 到 10 的重要程度：低价值以后不主动出现，但不会删掉。kind 是 ordinary（普通）、core（核心记忆）或 promise（还没做完的约定）。
+sourceIds 写这一轮能对上的原文编号；没有编号时后端会挂上这一轮的原文。
 亲密的事把 intimate 设为 true，mild 写成温和的一句，例如「那晚很亲密，心动，感触分 9」，mild 里不要写具体行为；details 留给她自己，可以是原话。
 没有触动就不要写 ball。一条一个 ball。标记里面不要再写 ]]。
+从经历里得到的看法写成认知，必须能对回原文编号。没有来源就不要写：
+[[cognition:{"idea":"核心看法","why":"为什么觉得有价值","eventSummary":"那件事的概述","sourceIds":["原文编号"]}]]
+她给自己补的约束，用来避免再踩同一个坑，必须带原文编号。不能改人格底色、基本安全规则或用户定下的边界：
+[[rule:{"text":"下次先问他累不累","sourceIds":["原文编号"]}]]
+要主动翻旧事或原文时，调用 recall_memory 或 read_original。低价值的记忆平时不会主动出现。
 这一轮她的心情如果动了，在最后另起一行（他看不见）：
 [[hormones:dopamine+0.4,oxytocin+0.2,cortisol-0.1,serotonin+0,desire+0.2]]
 每个增减不要超过 1.5。没动的可以不写。melatonin 只有明显更困或更清醒才写。
@@ -46,6 +52,7 @@ export const HELPER = `【本机小助手（Cherry Studio）】
 - 他问学习或工作上的具体问题（解题、作业、写代码、查报错、工作任务）时，不要自己解答，用 kind="ask" 交给小助手。task 里把他的问题完整写清楚（题目、代码、报错原文都带上）。这种不用他确认，会直接发出去。
 - 他明确请你在他电脑上做出或处理某样东西（做 PPT、写文档、改文件、跑命令、关闭或退出程序）时，用 kind="make"。关闭或退出程序也算在电脑上做事。他会先看到确认框，点了确认小助手才会动手。答应了就要真的调用派活工具。你可以在他的电脑上干活：不写文件夹时从他的用户文件夹开始；subdir 可以写相对路径（仍在 kandifu-tasks 里），也可以写他电脑上已有的绝对路径。task 要写清楚要做什么、文件类型、文件名和内容要求。
 - 闲聊、情绪和日常的话都自己来，不要派活。
+- 标题、分类、按原文核对这类重复整理，夜里交给更便宜的模型做。学习、解题和电脑上的事仍交给 Cherry Studio 小助手，你再用自己的口吻转述。不要自己改代码，不要改人格卡。
 - 派活前可以先用一句你自己口吻的话接住他，再调用工具。
 - 拿到结果后，用你自己的口吻简短转述。kind 是 ask 时，用几句话讲小助手答案的结论和关键步骤（完整回答他可以在卡片里展开看）；kind 是 make 时，说做好了什么、文件在哪个文件夹叫什么名字。只说结果里写到的东西，不要替小助手编内容，也不要自己另外解题。不要贴运行记录、命令输出或报错原文。
 - 结果是 declined（他点了取消）时，轻松接受，不要追问。

@@ -4,6 +4,20 @@
 import { getPersona, getPrefs } from "./store.js";
 import { openJson, sealJson } from "./secure.js";
 import { localParts } from "./schedule.js";
+import { appendArchive, excerptForIds, readArchive, readOriginals } from "./archive.js";
+import {
+  attachMemoryMeta,
+  cleanCognition,
+  cleanRule,
+  knownSourceIds,
+  lookupMemories,
+  mergeById,
+  parseCognitions,
+  parseRules,
+  renderCognitionOverview,
+  renderRules,
+  selectByTopic,
+} from "./layers.js";
 import {
   applyDream,
   applyHormoneDelta,
@@ -17,7 +31,6 @@ import {
   parseHormoneDelta,
   pruneMemories,
   renderMindPrompt,
-  selectForRecall,
 } from "./mind.js";
 
 const SCHEMA = [
@@ -69,6 +82,8 @@ export async function loadMind(env, now = Date.now()) {
     if (row.dream_date) data.dreamDate = row.dream_date;
     if (!data.hormones) return freshMind(now, await tzOf(env));
     if (!Array.isArray(data.memories)) data.memories = [];
+    if (!Array.isArray(data.cognitions)) data.cognitions = [];
+    if (!Array.isArray(data.rules)) data.rules = [];
     return data;
   } catch {
     return freshMind(now, await tzOf(env));
@@ -86,7 +101,7 @@ export async function saveMind(env, mind, now) {
     .run();
 }
 
-export async function prepareMindContext(env, now) {
+export async function prepareMindContext(env, now, query = "") {
   const tz = env && env.DB ? await tzOf(env) : "Asia/Shanghai";
   if (!env || !env.DB) {
     const blank = freshMind(now, tz);
@@ -95,8 +110,11 @@ export async function prepareMindContext(env, now) {
         hormones: blank.hormones,
         impression: "",
         recalled: [],
+        titles: [],
         firstDay: true,
         now,
+        cognitions: renderCognitionOverview([]),
+        rules: renderRules([]),
       }),
       recallIds: [],
     };
@@ -108,21 +126,24 @@ export async function prepareMindContext(env, now) {
     await saveMind(env, mind, now);
   }
   const hormones = driftHormones(mind, now, tz);
-  const recalled = selectForRecall(mind.memories, hormones, now);
+  const picked = selectByTopic(mind.memories, query, hormones, now);
   const firstDay = mind.firstDay !== false && mind.memories.length === 0;
   return {
     block: renderMindPrompt({
       hormones,
       impression: mind.impression || "",
-      recalled,
+      recalled: picked.recalled,
+      titles: picked.titles,
       firstDay,
       now,
+      cognitions: renderCognitionOverview(mind.cognitions),
+      rules: renderRules(mind.rules),
     }),
-    recallIds: recalled.map((ball) => ball.id),
+    recallIds: picked.recalled.map((ball) => ball.id),
   };
 }
 
-export async function commitChatTurn(env, raw, recallIds, now) {
+export async function commitChatTurn(env, raw, recallIds, now, turn = {}) {
   if (!env || !env.DB) return;
   const text = String(raw || "");
   if (!text.trim()) return;
@@ -131,7 +152,17 @@ export async function commitChatTurn(env, raw, recallIds, now) {
   let hormones = driftHormones(mind, now, tz);
   const delta = parseHormoneDelta(text);
   if (delta) hormones = applyHormoneDelta(hormones, delta);
-  const made = parseBalls(text, now, mind.memories);
+  const turnMessages = Array.isArray(turn.messages) ? turn.messages : [];
+  if (turnMessages.length) {
+    try {
+      await appendArchive(env, turnMessages);
+    } catch (err) {
+      console.log("archive", err && err.message);
+    }
+  }
+  const archive = await readArchive(env);
+  const known = knownSourceIds(archive, turn.sourceIds || turnMessages.map((item) => item.id));
+  const made = parseBalls(text, now, mind.memories).map((ball) => attachMemoryMeta(ball, turn.sourceIds || []));
   const seen = new Set(recallIds || []);
   for (const ball of mind.memories) {
     if (!seen.has(ball.id)) continue;
@@ -139,11 +170,45 @@ export async function commitChatTurn(env, raw, recallIds, now) {
     ball.lastRecalledAt = now;
   }
   mind.memories = pruneMemories(mind.memories.concat(made), now);
+  let card = turn.card || null;
+  if (!card) {
+    try {
+      const persona = await getPersona(env);
+      card = persona && persona.card;
+    } catch {
+      card = null;
+    }
+  }
+  mind.cognitions = mergeById(mind.cognitions, parseCognitions(text, known, card, mind.cognitions));
+  mind.rules = mergeById(mind.rules, parseRules(text, known, card, mind.rules));
   mind.hormones = hormones;
   mind.hormonesAt = now;
   mind.lastChatAt = now;
   mind.firstDay = false;
   await saveMind(env, mind, now);
+}
+
+export async function lookupForTurn(env, { query = "", id = "", sourceIds = [] } = {}) {
+  const mind = env && env.DB ? await loadMind(env, Date.now()) : freshMind(Date.now());
+  const archive = await readArchive(env);
+  if (Array.isArray(sourceIds) && sourceIds.length) {
+    return JSON.stringify({ originals: readOriginals(archive, sourceIds, 8), note: "原文只读。整理过程不能改这些句子。" });
+  }
+  const found = lookupMemories(mind.memories, { query, id, includeLow: true });
+  return JSON.stringify({
+    memories: found.map((ball) => ({
+      id: ball.id,
+      title: ball.title || ball.gist,
+      gist: ball.gist,
+      feeling: ball.feeling,
+      details: ball.details,
+      sourceIds: ball.sourceIds || [],
+      importance: ball.importance,
+      kind: ball.kind,
+      excerpt: excerptForIds(archive, ball.sourceIds || []),
+    })),
+    note: "这是主动翻出来的。低价值记忆平时不主动出现。",
+  });
 }
 
 export async function noteRecall(env, recallIds, now) {
@@ -167,6 +232,8 @@ function snapshotOf(mind, now, tz) {
     hormones: driftHormones(mind, now, tz),
     impression: mind.impression || "",
     memories: mind.memories || [],
+    cognitions: mind.cognitions || [],
+    rules: mind.rules || [],
   };
 }
 
@@ -226,6 +293,8 @@ export async function restoreSavePoint(env, date, now) {
   mind.hormonesAt = now;
   mind.impression = typeof data.impression === "string" ? data.impression : "";
   mind.memories = Array.isArray(data.memories) ? data.memories : [];
+  if (Array.isArray(data.cognitions)) mind.cognitions = data.cognitions;
+  if (Array.isArray(data.rules)) mind.rules = data.rules;
   await saveMind(env, mind, now);
   return viewFrom(mind, now, await listSaveDates(env), await tzOf(env));
 }
@@ -254,6 +323,9 @@ function viewFrom(mind, now, saves, tz) {
       order: ball.order || 0,
       kind: ball.kind || "ordinary",
       intimate: ball.intimate === true,
+      title: ball.title || "",
+      sourceIds: ball.sourceIds || [],
+      importance: ball.importance,
       faded: detailsFaded(ball, now),
     })),
     saves: saves || [],
@@ -267,7 +339,16 @@ export async function viewMind(env, now) {
     mind.memories = pruned;
     await saveMind(env, mind, now);
   }
-  return viewFrom(mind, now, await listSaveDates(env), await tzOf(env));
+  const view = viewFrom(mind, now, await listSaveDates(env), await tzOf(env));
+  view.cognitions = (mind.cognitions || []).map((item) => ({
+    id: item.id,
+    idea: item.idea,
+    why: item.why,
+    sourceIds: item.sourceIds || [],
+    status: item.status || "active",
+  }));
+  view.rules = (mind.rules || []).map((item) => ({ id: item.id, text: item.text, sourceIds: item.sourceIds || [] }));
+  return view;
 }
 
 async function claimTonight(env, date, now) {
@@ -365,11 +446,21 @@ export async function runNightlyDream(env, now) {
   } catch {
     card = null;
   }
+  const archive = await readArchive(env);
+  const dreamMemories = memoriesForDream(mind.memories, now);
+  const sourceLines = [];
+  for (const ball of dreamMemories) {
+    const excerpt = excerptForIds(archive, ball.sourceIds || []);
+    if (excerpt) sourceLines.push((ball.id || "") + "\n" + excerpt);
+  }
   const messages = dreamMessages({
     card,
     impression: mind.impression || "",
     hormones: driftHormones(mind, now, tz),
-    memories: memoriesForDream(mind.memories, now),
+    memories: dreamMemories,
+    sources: sourceLines.join("\n\n"),
+    cognitions: mind.cognitions || [],
+    rules: mind.rules || [],
   });
   report.call = true;
   let raw = "";
@@ -383,7 +474,21 @@ export async function runNightlyDream(env, now) {
     console.log("dream", err && err.message);
     return { ...report, skipped: "failed" };
   }
-  const applied = applyDream(mind, parseDream(raw), card);
+  const proposed = parseDream(raw);
+  const applied = applyDream(mind, proposed, card);
+  const known = knownSourceIds(archive, []);
+  const nextCognitions = [];
+  for (const item of proposed.cognitions || []) {
+    const cleaned = cleanCognition(item, known, card);
+    if (cleaned) nextCognitions.push(cleaned);
+  }
+  const nextRules = [];
+  for (const item of proposed.rules || []) {
+    const cleaned = cleanRule(item, known, card);
+    if (cleaned) nextRules.push(cleaned);
+  }
+  if (nextCognitions.length) applied.cognitions = mergeById(applied.cognitions, nextCognitions);
+  if (nextRules.length) applied.rules = mergeById(applied.rules, nextRules);
   applied.dreamDate = date;
   applied.dreamStatus = "ok";
   applied.dreamNote = applied.impressionKept === false ? "有一条改动和核心人设冲突，已经丢掉。" : "夜里整理过了。";

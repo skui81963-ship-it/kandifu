@@ -94,7 +94,7 @@ function stripBracketActions(text) {
     return action.test(body) ? "" : whole;
   };
   return String(text || "")
-    .replace(/\[\[(?:ball|hormones):[\s\S]*?\]\]/g, "")
+    .replace(/\[\[(?:ball|hormones|cognition|rule):[\s\S]*?\]\]/g, "")
     .replace(/（([^）]{1,40})）/g, drop)
     .replace(/【([^】]{1,40})】/g, drop)
     .replace(/(^|[^*])\*([^*\n]{1,30})\*(?!\*)/g, (whole, lead, inner) => (action.test(inner) ? lead : whole))
@@ -125,6 +125,7 @@ function stripTags(raw) {
   const focus = [];
   // 运动标记 [[workout:…]] 由 js/fitness.js 处理，这里只负责把它从气泡里藏起来。
   const text = String(window.KandifuFitness ? window.KandifuFitness.strip(raw) : raw || "")
+    .replace(/\[\[(?:cognition|rule):[\s\S]*?\]\]/g, "")
     .replace(/\[\[(memory|note|remind|focus|focus_note):([\s\S]*?)\]\]/g, (_, kind, body) => {
       const value = body.trim();
       if (!value) return "";
@@ -885,7 +886,12 @@ function historyFor(skipIds) {
     )
     .slice(-16)
     // 发过图的发言，在历史里只留文字加一个 [图片] 占位，真图只给最新一轮（见 streamReply）。
-    .map((message) => ({ role: message.role, content: message.hasImage ? ((message.content || "") + " [图片]").trim() : message.content }));
+    .map((message) => ({
+      id: message.id,
+      role: message.role,
+      createdAt: message.createdAt,
+      content: message.hasImage ? ((message.content || "") + " [图片]").trim() : message.content,
+    }));
 }
 
 // 让她说一段话。toolResult 有值时，是小助手做完（或取消）以后接着说。

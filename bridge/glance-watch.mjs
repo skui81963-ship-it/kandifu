@@ -22,6 +22,152 @@ const VIDEO_HOST = [
   /(^|\.)tiktok\.com$/i,
 ];
 
+function clipText(value, max) {
+  const text = String(value || "").replace(/\s+/g, " ").trim();
+  return text.length > max ? text.slice(0, max) : text;
+}
+
+function jsonFromAssign(html, name) {
+  const text = String(html || "");
+  const at = text.indexOf(name);
+  if (at === -1) return null;
+  const start = text.indexOf("{", at);
+  if (start === -1) return null;
+  let depth = 0;
+  for (let i = start; i < text.length && i < start + 400000; i += 1) {
+    if (text[i] === "{") depth += 1;
+    else if (text[i] === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        try {
+          return JSON.parse(text.slice(start, i + 1));
+        } catch {
+          return null;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+export function subtitleUrlsFromPage({ url = "", html = "" } = {}) {
+  const found = [];
+  const text = String(html || "");
+  const tracks = /<track\b[^>]*src=["']([^"']+)["'][^>]*>/gi;
+  let match = tracks.exec(text);
+  while (match) {
+    found.push(match[1]);
+    match = tracks.exec(text);
+  }
+  const player = jsonFromAssign(text, "ytInitialPlayerResponse");
+  const tracksYt =
+    player &&
+    player.captions &&
+    player.captions.playerCaptionsTracklistRenderer &&
+    player.captions.playerCaptionsTracklistRenderer.captionTracks;
+  if (Array.isArray(tracksYt)) {
+    for (const track of tracksYt) {
+      if (track && track.baseUrl) found.push(track.baseUrl);
+    }
+  }
+  try {
+    const parsed = new URL(String(url || ""));
+    const bvid = /\/video\/(BV[0-9A-Za-z]+)/i.exec(parsed.pathname);
+    if (bvid) found.push("bilibili:" + bvid[1]);
+  } catch {
+    /* 地址解不开就只看页面里的字幕 */
+  }
+  return found;
+}
+
+function linesFromSubtitleBody(body) {
+  const text = String(body || "").trim();
+  if (!text) return "";
+  if (text.startsWith("{")) {
+    try {
+      const data = JSON.parse(text);
+      const rows = data.body || data.events || [];
+      if (Array.isArray(rows)) {
+        return rows
+          .map((row) => clipText(row.content || row.utf8 || (row.segs && row.segs.map((seg) => seg.utf8).join("")) || "", 200))
+          .filter(Boolean)
+          .join(" ");
+      }
+    } catch {
+      return "";
+    }
+  }
+  return text
+    .replace(/WEBVTT[\s\S]*?\n\n/, "")
+    .replace(/^\d+\s*$/gm, "")
+    .replace(/\d{2}:\d{2}:\d{2}[.,]\d{3}\s+-->\s+\d{2}:\d{2}:\d{2}[.,]\d{3}.*$/gm, "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+async function readSubtitleUrl(fetchImpl, url) {
+  const res = await fetchImpl(url, {
+    redirect: "follow",
+    headers: { "User-Agent": "kandifu-glance" },
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!res.ok) return "";
+  return linesFromSubtitleBody(await res.text());
+}
+
+async function bilibiliSubtitles(fetchImpl, bvid) {
+  const view = await fetchImpl("https://api.bilibili.com/x/web-interface/view?bvid=" + encodeURIComponent(bvid), {
+    headers: { "User-Agent": "kandifu-glance" },
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!view.ok) return "";
+  const info = await view.json();
+  const cid = info && info.data && (info.data.cid || (info.data.pages && info.data.pages[0] && info.data.pages[0].cid));
+  if (!cid) return "";
+  const player = await fetchImpl(
+    "https://api.bilibili.com/x/player/v2?bvid=" + encodeURIComponent(bvid) + "&cid=" + encodeURIComponent(cid),
+    { headers: { "User-Agent": "kandifu-glance" }, signal: AbortSignal.timeout(12000) },
+  );
+  if (!player.ok) return "";
+  const data = await player.json();
+  const list = data && data.data && data.data.subtitle && data.data.subtitle.subtitles;
+  const first = Array.isArray(list) ? list.find((item) => item && (item.subtitle_url || item.subtitleUrl)) : null;
+  let subUrl = first && (first.subtitle_url || first.subtitleUrl);
+  if (!subUrl) return "";
+  if (subUrl.startsWith("//")) subUrl = "https:" + subUrl;
+  return readSubtitleUrl(fetchImpl, subUrl);
+}
+
+// 看视频先抽字幕。抽到够用的字，再决定要不要截画面。
+export async function extractSubtitles({ url = "", html = "", fetchImpl = fetch } = {}) {
+  const urls = subtitleUrlsFromPage({ url, html });
+  for (const item of urls) {
+    try {
+      if (String(item).startsWith("bilibili:")) {
+        const text = await bilibiliSubtitles(fetchImpl, String(item).slice("bilibili:".length));
+        if (text) return clipText(text, 3500);
+        continue;
+      }
+      const abs = item.startsWith("http") ? item : new URL(item, url).toString();
+      if (!/^https:\/\//.test(abs)) continue;
+      const text = await readSubtitleUrl(fetchImpl, abs);
+      if (text) return clipText(text, 3500);
+    } catch {
+      /* 这一条字幕拿不到就试下一条 */
+    }
+  }
+  return "";
+}
+
+export function shouldGrabFrames({ query = "", subtitles = "", kind = "" } = {}) {
+  const text = String(subtitles || "").trim();
+  if (text.length < 16) return true;
+  if (/画面|长什么样|表情|截图|看看样子|镜头|画面里/.test(String(query || ""))) return true;
+  if (kind === "comic") return true;
+  return false;
+}
+
 export function looksLikeVideo({ url = "", html = "", kind = "" } = {}) {
   if (kind === "video") return true;
   const text = String(html || "");
