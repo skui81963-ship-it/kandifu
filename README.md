@@ -30,6 +30,8 @@
 | `js/tts.js` | 回复旁的小喇叭和「自动朗读」开关；后端没开语音时改用浏览器朗读；总开关关掉时隐藏这些控件 |
 | `assets/placeholder.svg` | 还没有角色卡时的头像 |
 | `assets/apple-touch-icon.png` | 手机主屏幕图标和浏览器标签小图标（180×180） |
+| `apple-touch-icon.png` 以及根目录里其它 `apple-touch-icon*.png` | 同一张 180×180 面部图。iPhone 添加到主屏幕时会先向网站根目录要这些文件 |
+| `favicon.ico` `favicon.png` | 浏览器标签小图标 |
 | `assets/icon-512.png` | 安装到主屏幕时用的较大图标（512×512） |
 | `examples/example.card.json` | 一张虚构的示例卡，可以导入试试 |
 | `worker/persona.js` | 固定的安全底线，以及怎样把角色卡拼成提示 |
@@ -254,7 +256,7 @@ npx wrangler secret put ACCESS_CODE   # 粘贴你编的口令
 2. 点屏幕底部中间的「分享」按钮（方框带向上箭头），向下滑，点「添加到主屏幕」，名字保持「坎荻芙如是说」，点右上角「添加」。
 3. 回到桌面，**从这个新图标打开**。它会全屏打开，没有地址栏，像一个 App。
 4. 注意：Safari 和主屏幕图标是两个互相独立的「小房间」，数据不共享。所以口令、角色卡都要在**从主屏幕图标打开之后**再设置和导入。
-5. 主屏幕图标是 `assets/apple-touch-icon.png`。如果手机上还是旧图标，删掉旧图标，再重新添加到主屏幕。
+5. 主屏幕图标是根目录的 `apple-touch-icon.png`，和 `assets/apple-touch-icon.png` 是同一张脸。如果手机上还是旧图标，删掉旧图标，再重新添加到主屏幕。
 
 ### 在 iPhone 上导入角色卡
 
