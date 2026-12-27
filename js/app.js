@@ -701,14 +701,6 @@ function messageNode(message) {
   const time = document.createElement("div");
   time.className = "time";
   time.textContent = clock(message.createdAt);
-  // 哪个模型回答的：小字放在时间后面，不抢眼。
-  if (message.role !== "user" && message.via) {
-    const via = document.createElement("span");
-    via.className = "via";
-    via.textContent = " · " + message.via;
-    via.title = message.viaModel || "";
-    time.appendChild(via);
-  }
   col.appendChild(time);
   if (canRetract(message)) {
     const retract = document.createElement("button");
@@ -924,7 +916,6 @@ async function streamReply({ intent, toolResult, skipIds = [], image } = {}) {
   let raw = "";
   let citations = [];
   const citationLabels = {};
-  let answeredBy = null;
   let confirm = null;
   let autoAsk = "";
   try {
@@ -962,9 +953,6 @@ async function streamReply({ intent, toolResult, skipIds = [], image } = {}) {
             const label = Array.isArray(event.citationLabels) ? String(event.citationLabels[index] || "").slice(0, 80) : "";
             if (url && label) citationLabels[url] = label;
           });
-          if (event.provider === "gemini" || event.provider === "grok") {
-            answeredBy = { via: event.provider === "gemini" ? "Gemini" : "Grok", model: String(event.model || "") };
-          }
         } else if (event.type === "error") {
           throw new Error(event.error || "回复中断了。");
         }
@@ -977,10 +965,6 @@ async function streamReply({ intent, toolResult, skipIds = [], image } = {}) {
     const message = state.messages.find((item) => item.id === replyId);
     message.pending = false;
     message.sources = citations;
-    if (answeredBy) {
-      message.via = answeredBy.via;
-      message.viaModel = answeredBy.model;
-    }
     if (Object.keys(citationLabels).length) message.sourceLabels = citationLabels;
     if (confirm) {
       // 她想让小助手动手：留下她那句话（如果有），再放一张确认卡片，等你点。
